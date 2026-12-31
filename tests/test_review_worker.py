@@ -17,7 +17,7 @@ sys.path.insert(0,str(ROOT/"pipeline"))
 from public_audit import project,validate_record,write_data
 from discover_npm import canonical
 from review_queue import compile_queue,validate_queue,encode_queue,job_identity
-from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture
+from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture,scanner_output
 from review_daemon import SnapshotLedger
 
 PROFILE="owner-local-review-v1"
@@ -236,6 +236,60 @@ class Tests(unittest.TestCase):
                 bounded_process([script,"-I","-S","-c",child],b"{}",self.root,
                                 timeout=10,checkpoint=refresh)
             self.assertEqual(len(calls),4)
+            self.assertFalse(snapshot.heartbeat_fixture(lease,110))
+            self.assertIsNone(snapshot.fixture_receipt(lease["execution_id"]))
+        finally:
+            snapshot.close()
+
+    def test_scanner_output_bounds_and_revokes_during_execution(self):
+        script=Path(sys.executable).resolve()
+        noisy="import sys,time;sys.stdout.write('x'*65536);sys.stdout.flush();time.sleep(20)"
+        start=time.monotonic()
+        with self.assertRaisesRegex(ValueError,"output limit"):
+            scanner_output(script,["-I","-S","-c",noisy],self.root/"noisy.json",64,10)
+        self.assertLess(time.monotonic()-start,5)
+        self.assertEqual((self.root/"noisy.json").stat().st_size,0)
+        calls=[]
+        def keep():
+            calls.append(time.monotonic())
+            return len(calls)<4
+        slow="import os,time;os.close(1);time.sleep(20)"
+        start=time.monotonic()
+        with self.assertRaisesRegex(ValueError,"reservation revoked"):
+            scanner_output(script,["-I","-S","-c",slow],self.root/"slow.json",64,10,keep)
+        self.assertLess(time.monotonic()-start,5)
+        self.assertEqual((self.root/"slow.json").stat().st_size,0)
+
+    def test_real_scanner_checkpoint_preserves_bytes_and_fences_revocation(self):
+        job=self.jobs[0]
+        first=self.root/"first";first.mkdir()
+        second=self.root/"second";second.mkdir()
+        prepared,receipt=prepare_fixture(job,self.archive,SCANNER,first)
+        calls=[]
+        def keep():
+            calls.append(True)
+            return True
+        checked,validated=prepare_fixture(job,self.archive,SCANNER,second,scanner_checkpoint=keep)
+        self.assertGreaterEqual(len(calls),8)
+        self.assertEqual(validated,receipt)
+        for name in ("packet.json","result.json","validation.json"):
+            self.assertEqual((checked/name).read_bytes(),(prepared/name).read_bytes())
+        self.assertEqual((second/"report.json").read_bytes(),(first/"report.json").read_bytes())
+        snapshot=SnapshotLedger(self.root/"scanner-snapshot",SETTINGS)
+        try:
+            snapshot.reconcile("a"*40,[job],100)
+            lease=snapshot.claim_fixture(job["job_id"],"fixture-model-v1","1"*64,"2"*64,101)
+            calls.clear()
+            def revoke():
+                now=102+len(calls)
+                calls.append(now)
+                if len(calls)==2:
+                    snapshot.reconcile("b"*40,[],now)
+                return snapshot.heartbeat_fixture(lease,now)
+            third=self.root/"third";third.mkdir()
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                prepare_fixture(job,self.archive,SCANNER,third,scanner_checkpoint=revoke)
+            self.assertEqual((third/"report.json").stat().st_size,0)
             self.assertFalse(snapshot.heartbeat_fixture(lease,110))
             self.assertIsNone(snapshot.fixture_receipt(lease["execution_id"]))
         finally:

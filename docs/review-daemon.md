@@ -108,3 +108,11 @@ the lease; a stalled network thread retains its slot until it exits, preventing
 additional fetch threads. This does not yet connect archive preparation,
 scanner/export/validation or model execution to that seam. No CLI enables it
 and no result is accepted on its behalf.
+
+The scanner, export and validation subprocesses now use the same bounded
+child transport, with their existing restricted environment and no stdin.
+Output is capped while reading the pipe rather than after a file has grown;
+only successful, checkpoint-approved output is written to the private file.
+The internal fixture preparation accepts a scanner checkpoint also applied
+to the fixed synthetic response. Archive processing and the full supervisor
+are separate integration steps. The poll-only CLI remains unchanged.

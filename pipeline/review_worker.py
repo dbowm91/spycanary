@@ -220,17 +220,25 @@ def acquire_exact(job,destination):
 
 def bounded_process(args,packet,cwd,timeout=10,max_output=MAX_RESULT,checkpoint=None):
     """Bounded POSIX pipe transport; optional nonblocking ownership checkpoint."""
-    require(os.name=="posix" and len(packet)<=MAX_PACKET,"unsupported or oversized fixture transport")
-    require(args and Path(args[0]).is_absolute(),"explicit absolute fixture executable required")
+    require(len(packet)<=MAX_PACKET,"unsupported or oversized fixture transport")
     env={"HOME":str(cwd),"LANG":"C","LC_ALL":"C","PATH":"/usr/bin:/bin"}
+    return _bounded_child(args,packet,cwd,env,timeout,max_output,checkpoint)
+
+
+def _bounded_child(args,packet,cwd,env,timeout,max_output,checkpoint):
+    require(os.name=="posix","unsupported fixture transport")
+    require(args and Path(args[0]).is_absolute(),"explicit absolute fixture executable required")
     if checkpoint is not None:
         require(checkpoint(),"fixture reservation revoked")
-    process=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=cwd,env=env,start_new_session=True)
+    process=subprocess.Popen(args,stdin=subprocess.PIPE if packet is not None else subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=cwd,env=env,start_new_session=True)
     selected=selectors.DefaultSelector();output=bytearray();written=0;completed=False
     try:
-        assert process.stdin and process.stdout
-        os.set_blocking(process.stdin.fileno(),False);os.set_blocking(process.stdout.fileno(),False)
-        selected.register(process.stdin,selectors.EVENT_WRITE)
+        assert process.stdout
+        os.set_blocking(process.stdout.fileno(),False)
+        if packet is not None:
+            assert process.stdin
+            os.set_blocking(process.stdin.fileno(),False)
+            selected.register(process.stdin,selectors.EVENT_WRITE)
         selected.register(process.stdout,selectors.EVENT_READ)
         end=time.monotonic()+timeout
         next_check=time.monotonic()
@@ -263,7 +271,7 @@ def bounded_process(args,packet,cwd,timeout=10,max_output=MAX_RESULT,checkpoint=
                     else:
                         require(len(output)+len(chunk)<=max_output,"fixture harness output limit")
                         output.extend(chunk)
-        require(written==len(packet),"fixture did not receive complete input")
+        require(packet is None or written==len(packet),"fixture did not receive complete input")
         require(process.wait(timeout=max(0.001,end-time.monotonic()))==0,"fixture harness failed")
         if checkpoint is not None:
             require(checkpoint(),"fixture reservation revoked")
@@ -293,13 +301,14 @@ def private_write(path,raw):
         os.chmod(path,0o600);f.write(raw)
 
 
-def scanner_output(scanner,args,path,max_bytes,timeout):
+def scanner_output(scanner,args,path,max_bytes,timeout,checkpoint=None):
     with path.open("xb") as f:
-        os.chmod(path,0o600)
-        subprocess.run([str(scanner),*map(str,args)],stdout=f,stderr=subprocess.DEVNULL,check=True,timeout=timeout,
-                       env={"LANG":"C","LC_ALL":"C","PATH":"/usr/bin:/bin"})
-    require(path.stat().st_size<=max_bytes,"scanner output limit")
-    return path.read_bytes()
+        os.fchmod(f.fileno(),0o600)
+        raw=_bounded_child([str(scanner),*map(str,args)],None,None,
+                           {"LANG":"C","LC_ALL":"C","PATH":"/usr/bin:/bin"},
+                           timeout,max_bytes,checkpoint)
+        f.write(raw)
+    return raw
 
 
 def fixture_receipt(job,validated):
@@ -308,24 +317,24 @@ def fixture_receipt(job,validated):
             "report_sha256":validated["report_sha256"],"result_sha256":validated["result_sha256"]}
 
 
-def prepare_fixture(job, archive, scanner, private):
+def prepare_fixture(job, archive, scanner, private, scanner_checkpoint=None):
     """Reproduce the pinned artifact and validate a fixed synthetic response."""
     original=private/"release.tgz";copy_verified_archive(archive,original,job)
     members=private/"members";extract_tgz(original,members)
     report=private/"report.json"
-    raw=scanner_output(scanner,["scan",members,"--artifact-id",job["artifact_id"],"--version",job["version"],"--source-url",job["source_url"],"--archive-sha256",job["archive_sha256"]],report,MAX_REPORT,300)
+    raw=scanner_output(scanner,["scan",members,"--artifact-id",job["artifact_id"],"--version",job["version"],"--source-url",job["source_url"],"--archive-sha256",job["archive_sha256"]],report,MAX_REPORT,300,checkpoint=scanner_checkpoint)
     require(hashlib.sha256(raw).hexdigest()==job["report_sha256"],"canonical report changed")
     receipt={k:job[k] for k in ("artifact_id","version","package","os","cpu","source_url","registry_integrity","scope","archive_sha256","report_sha256")}
     receipt["scanned_at"]=job["requested_at"]
     rp=private/"receipt.json";private_write(rp,canonical(receipt))
     prepared=private/"prepared";prepared.mkdir(mode=0o700)
-    packet=scanner_output(scanner,["review","export",original,report,rp],prepared/"packet.json",MAX_PACKET,300)
+    packet=scanner_output(scanner,["review","export",original,report,rp],prepared/"packet.json",MAX_PACKET,300,checkpoint=scanner_checkpoint)
     p=json.loads(packet)
     require(p["body"]["limits_sha256"]==job["limits_sha256"] and p["body"]["ruleset_version"]==job["ruleset_version"] and p["body"]["scanner_version"]==job["scanner_version"],"review packet contract mismatch")
     isolated=private/"fixture-cwd";isolated.mkdir(mode=0o700)
-    response=bounded_process([str(Path(sys.executable).resolve()),"-I","-S","-c",FAKE_SCRIPT],packet,isolated)
+    response=bounded_process([str(Path(sys.executable).resolve()),"-I","-S","-c",FAKE_SCRIPT],packet,isolated,checkpoint=scanner_checkpoint)
     private_write(prepared/"result.json",response)
-    result=scanner_output(scanner,["review","validate",prepared/"packet.json",prepared/"result.json"],prepared/"validation.json",MAX_RESULT,30)
+    result=scanner_output(scanner,["review","validate",prepared/"packet.json",prepared/"result.json"],prepared/"validation.json",MAX_RESULT,30,checkpoint=scanner_checkpoint)
     v=json.loads(result)
     require(v["human_review_required"] is True and v["report_sha256"]==job["report_sha256"],"invalid local validation receipt")
     return prepared, v
