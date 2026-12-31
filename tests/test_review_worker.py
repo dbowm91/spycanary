@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import time
 import tarfile
 import tempfile
 import unittest
@@ -194,6 +195,49 @@ class Tests(unittest.TestCase):
             snapshot.stale(165)
             with patch("review_daemon.prepare_fixture",side_effect=AssertionError("must not invoke")):
                 self.assertFalse(snapshot.complete_fixture(retry,self.archive,SCANNER,166))
+        finally:
+            snapshot.close()
+
+    def test_slow_pipe_and_closed_pipe_process_checkpoints(self):
+        script=str(Path(sys.executable).resolve())
+        calls=[]
+        def keep():
+            calls.append(time.monotonic())
+            return True
+        slow="import sys,time;sys.stdin.read();time.sleep(.35);print('ok')"
+        result=bounded_process([script,"-I","-S","-c",slow],b"{}",self.root,checkpoint=keep)
+        self.assertEqual(result.strip(),b"ok")
+        self.assertGreaterEqual(len(calls),3)
+        # Also check after EOF, while the child remains alive.
+        closed="import os,sys,time;sys.stdin.read();os.close(1);time.sleep(20)"
+        calls.clear()
+        start=time.monotonic()
+        with self.assertRaisesRegex(ValueError,"reservation revoked"):
+            bounded_process([script,"-I","-S","-c",closed],b"{}",self.root,
+                            timeout=10,checkpoint=lambda:keep() and len(calls)<5)
+        self.assertLess(time.monotonic()-start,5)
+
+    def test_pipe_checkpoint_observes_actual_snapshot_revocation(self):
+        script=str(Path(sys.executable).resolve())
+        child="import sys,time;sys.stdin.read();time.sleep(20)"
+        job=self.jobs[0]
+        snapshot=SnapshotLedger(self.root/"snapshot",SETTINGS)
+        try:
+            snapshot.reconcile("a"*40,[job],100)
+            lease=snapshot.claim_fixture(job["job_id"],"fixture-model-v1","1"*64,"2"*64,101)
+            calls=[]
+            def refresh():
+                now=102+len(calls)
+                calls.append(now)
+                if len(calls)==4:
+                    snapshot.reconcile("b"*40,[],now)
+                return snapshot.heartbeat_fixture(lease,now)
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                bounded_process([script,"-I","-S","-c",child],b"{}",self.root,
+                                timeout=10,checkpoint=refresh)
+            self.assertEqual(len(calls),4)
+            self.assertFalse(snapshot.heartbeat_fixture(lease,110))
+            self.assertIsNone(snapshot.fixture_receipt(lease["execution_id"]))
         finally:
             snapshot.close()
 

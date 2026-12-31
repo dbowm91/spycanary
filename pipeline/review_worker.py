@@ -218,11 +218,13 @@ def acquire_exact(job,destination):
     require(fetch_archive(exact,destination)==job["archive_sha256"],"registry archive digest mismatch")
 
 
-def bounded_process(args,packet,cwd,timeout=10,max_output=MAX_RESULT):
-    """POSIX bounded pipe transport, only called with the built-in fake adapter in this CLI."""
+def bounded_process(args,packet,cwd,timeout=10,max_output=MAX_RESULT,checkpoint=None):
+    """Bounded POSIX pipe transport; optional nonblocking ownership checkpoint."""
     require(os.name=="posix" and len(packet)<=MAX_PACKET,"unsupported or oversized fixture transport")
     require(args and Path(args[0]).is_absolute(),"explicit absolute fixture executable required")
     env={"HOME":str(cwd),"LANG":"C","LC_ALL":"C","PATH":"/usr/bin:/bin"}
+    if checkpoint is not None:
+        require(checkpoint(),"fixture reservation revoked")
     process=subprocess.Popen(args,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,cwd=cwd,env=env,start_new_session=True)
     selected=selectors.DefaultSelector();output=bytearray();written=0;completed=False
     try:
@@ -231,10 +233,19 @@ def bounded_process(args,packet,cwd,timeout=10,max_output=MAX_RESULT):
         selected.register(process.stdin,selectors.EVENT_WRITE)
         selected.register(process.stdout,selectors.EVENT_READ)
         end=time.monotonic()+timeout
-        while selected.get_map():
-            remaining=end-time.monotonic()
+        next_check=time.monotonic()
+        while selected.get_map() or process.poll() is None:
+            now=time.monotonic()
+            remaining=end-now
             require(remaining>0,"fixture harness timeout")
-            for event,_ in selected.select(remaining):
+            if checkpoint is not None and now>=next_check:
+                require(checkpoint(),"fixture reservation revoked")
+                next_check=now+0.1
+            delay=min(remaining,0.1)
+            if not selected.get_map():
+                time.sleep(delay)
+                continue
+            for event,_ in selected.select(delay):
                 pipe=event.fileobj
                 if pipe is process.stdin:
                     try:
@@ -254,6 +265,8 @@ def bounded_process(args,packet,cwd,timeout=10,max_output=MAX_RESULT):
                         output.extend(chunk)
         require(written==len(packet),"fixture did not receive complete input")
         require(process.wait(timeout=max(0.001,end-time.monotonic()))==0,"fixture harness failed")
+        if checkpoint is not None:
+            require(checkpoint(),"fixture reservation revoked")
         completed=True
         return bytes(output)
     finally:
