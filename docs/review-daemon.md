@@ -89,3 +89,11 @@ involved and no result is published. The bounded fixture must finish within
 its current lease; a future slow-model adapter needs heartbeat orchestration.
 A crash before the atomic commit may require a retry; after commit the receipt
 is durable and no repeat occurs.
+
+The bounded POSIX child transport also accepts an internal, nonblocking
+ownership checkpoint. It runs before spawn, during pipe I/O, while waiting
+for exit after EOF, and before accepting output. Revocation terminates and
+reaps the child's process group. This is the transport prerequisite for a
+future independent snapshot-refresh supervisor; the current fixture completion
+method still does not refresh snapshots or renew leases while scanning. No
+new executable selection, network polling or execution CLI is introduced.
