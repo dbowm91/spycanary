@@ -97,3 +97,14 @@ reaps the child's process group. This is the transport prerequisite for a
 future independent snapshot-refresh supervisor; the current fixture completion
 method still does not refresh snapshots or renew leases while scanning. No
 new executable selection, network polling or execution CLI is introduced.
+
+An internal owner-thread refresh seam starts at most one trusted snapshot
+fetch in a daemon thread, returning without waiting for network I/O. The
+fetcher never touches SQLite. During an active reservation, its owner can
+drive refresh and heartbeat checkpoints; refresh starts early enough for the
+existing snapshot deadline. The new snapshot's freshness is measured from
+fetch start, not completion. Failed, late or backwards-clock refreshes fence
+the lease; a stalled network thread retains its slot until it exits, preventing
+additional fetch threads. This does not yet connect archive preparation,
+scanner/export/validation or model execution to that seam. No CLI enables it
+and no result is accepted on its behalf.
