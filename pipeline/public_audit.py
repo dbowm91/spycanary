@@ -42,7 +42,7 @@ RECORD_FIELDS = {"schema_version", "artifact_id", "version", "package", "os", "c
                  "source_url", "archive_sha256", "artifact_sha256", "report_sha256",
                  "registry_integrity", "scope", "scanner_version", "ruleset_version",
                  "limits_sha256", "released_at", "release_source_url", "scanned_at", "coverage", "observations"}
-STATUS_FIELDS = {"schema_version", "artifact_id", "state", "changed_at", "last_good_version", "last_good_scanned_at"}
+STATUS_FIELDS = {"schema_version", "artifact_id", "state", "changed_at", "last_good_version", "last_good_scanned_at", "last_checked_on", "last_successful_check_on"}
 
 
 def read_json(path, maximum=MAX_RECORD_BYTES):
@@ -110,16 +110,29 @@ def validate_record(row):
     return name
 
 
+def utc_day(value):
+    require(isinstance(value,str) and re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}",value),"invalid UTC date")
+    require(datetime.date.fromisoformat(value).isoformat()==value,"invalid UTC date")
+    return value
+
+
 def validate_status(row):
     keys(row, STATUS_FIELDS)
     require(row["schema_version"] == 1 and row["state"] in {"healthy", "stale_error", "untested_error"}, "invalid status")
     token(row["artifact_id"])
     date(row["changed_at"])
+    checked=utc_day(row["last_checked_on"])
+    success=row["last_successful_check_on"]
+    require(row["changed_at"][:10]<=checked,"status transition after latest check")
+    if success is not None:
+        require(utc_day(success)<=checked,"successful check after latest check")
     if row["last_good_version"] is None:
-        require(row["last_good_scanned_at"] is None and row["state"] == "untested_error", "invalid last good")
+        require(row["last_good_scanned_at"] is None and row["state"] == "untested_error" and success is None, "invalid last good")
     else:
         require(VERSION.fullmatch(row["last_good_version"]) and row["state"] != "untested_error", "invalid last good version")
         date(row["last_good_scanned_at"])
+        require(success is not None and row["last_good_scanned_at"][:10]<=success,"successful check before last good audit")
+    require(row["state"]!="healthy" or success==checked,"healthy state requires successful latest check")
     return row["artifact_id"] + ".json"
 
 
@@ -191,13 +204,16 @@ def resolve(row):
         return discover(common)
     alias=row["alias"]; parent=alias["parent_package"]
     a=metadata(parent,"latest")
+    require(isinstance(a,dict),"malformed alias parent metadata")
     require(a.get("name")==parent and VERSION.fullmatch(a["version"]), "invalid alias parent")
     b=metadata(parent,a["version"])
+    require(isinstance(b,dict),"malformed alias parent exact metadata")
     require(b.get("name")==parent and b.get("version")==a["version"], "alias parent exact mismatch")
+    require(isinstance(a.get("optionalDependencies"),dict) and isinstance(b.get("optionalDependencies"),dict),"malformed alias dependencies")
     value=a["optionalDependencies"][alias["dependency"]]
     require(value==b["optionalDependencies"][alias["dependency"]], "alias dependency exact mismatch")
     prefix="npm:"+common["package"]+"@"
-    require(value.startswith(prefix) and VERSION.fullmatch(value[len(prefix):]), "unreviewed alias target")
+    require(isinstance(value,str) and value.startswith(prefix) and VERSION.fullmatch(value[len(prefix):]), "unreviewed alias target")
     version=value[len(prefix):]
     c=candidate(common,metadata(common["package"],version))
     require(c["version"]==version, "exact alias version mismatch")
@@ -226,14 +242,25 @@ def latest(records, artifact):
     return max(rows,key=lambda r:(r["released_at"] or r["scanned_at"],r["version"])) if rows else None
 
 
-def set_status(statuses, artifact, state, last):
+def set_status(statuses, artifact, state, last, checked_at=None):
     name=artifact+".json"
-    row={"schema_version":1,"artifact_id":artifact,"state":state,"changed_at":utc_now(),
-         "last_good_version":last["version"] if last else None,"last_good_scanned_at":last["scanned_at"] if last else None}
+    checked_at=checked_at or utc_now()
+    date(checked_at)
+    today=utc_day(checked_at[:10])
     old=statuses.get(name)
-    if old and all(row[k]==old[0][k] for k in STATUS_FIELDS-{"changed_at"}):
+    previous=old[0] if old else None
+    require(previous is None or (today>=previous["last_checked_on"] and checked_at>=previous["changed_at"]),"monitor clock regressed")
+    transition={"state":state,"last_good_version":last["version"] if last else None,
+                "last_good_scanned_at":last["scanned_at"] if last else None}
+    changed=previous is None or any(transition[k]!=previous[k] for k in transition)
+    last_success=today if state=="healthy" else previous["last_successful_check_on"] if previous else last["scanned_at"][:10] if last else None
+    row={"schema_version":1,"artifact_id":artifact,**transition,
+         "changed_at":checked_at if changed else previous["changed_at"],
+         "last_checked_on":today,"last_successful_check_on":last_success}
+    validate_status(row)
+    if previous==row:
         return
-    validate_status(row);statuses[name]=(row,canonical(row))
+    statuses[name]=(row,canonical(row))
 
 
 def audit(existing, output, allowlist, scanner):
@@ -267,6 +294,7 @@ def audit(existing, output, allowlist, scanner):
                     manifest={"report":p.name,"report_sha256":receipt["report_sha256"],"artifact_id":artifact,"version":c["version"],"scanned_at":receipt["scanned_at"],"source_url":c["source_url"],"archive_sha256":receipt["archive_sha256"],"scope":c["scope"],"released_at":released,"release_source_url":source}
                     stage="public_projection"
                     public=project(p,manifest,c["package"],c["os"],c["cpu"],c["registry_integrity"])
+                    require(public["coverage"]["complete"] and public["coverage"]["scanned_files"]>0,"incomplete public projection")
                     records[name]=(public,canonical(public))
                 state="audited"
             set_status(statuses,artifact,"healthy",latest(records,artifact))
@@ -289,9 +317,9 @@ def render_public(data, output):
         entries.append({"artifact":row["artifact_id"],"version":row["version"],"date":row["scanned_at"],"release":row["released_at"],"release_source":row["release_source_url"],"source":row["source_url"],"archive":row["archive_sha256"],"digest":row["report_sha256"],"scanner":row["scanner_version"],"ruleset":row["ruleset_version"],"scope":row["scope"],"limit_profile":row["limits_sha256"],"complete":cov["complete"],"scanned_files":cov["scanned_files"],"scanned_bytes":cov["scanned_bytes"],"skipped":cov["skipped_count"],"findings":{(f["rule_id"],f["kind"]):f["files_with_rule"] for f in row["observations"]}})
     from html import escape
     h=render(entries,SEVERITIES,False)
-    status_html="<section><h2>Release monitoring</h2><p>Latest state transition, not a per-check timestamp. Healthy means monitoring is current, not a vendor safety verdict. Failure preserves the last good public record. Unlisted variants are historical observations.</p><ul>"
+    status_html="<section><h2>Release monitoring</h2><p>Check dates are UTC, updated at most once per day when unchanged; last successful check may be metadata-only. Healthy means monitoring is current, not a vendor safety verdict. Failure preserves the last good public record. Unlisted variants are historical observations.</p><ul>"
     for status,_ in sorted(statuses.values(),key=lambda x:x[0]["artifact_id"]):
-        status_html+="<li>"+escape(status["artifact_id"])+" — "+escape(status["state"])+" · "+escape(status["changed_at"])+" · last good "+escape(status["last_good_version"] or "none")+"</li>"
+        status_html+="<li>"+escape(status["artifact_id"])+" — "+escape(status["state"])+" · checked "+escape(status["last_checked_on"])+" · last successful "+escape(status["last_successful_check_on"] or "none")+" · state since "+escape(status["changed_at"])+" · last good "+escape(status["last_good_version"] or "none")+"</li>"
     h=h.replace("<main>","<main>"+status_html+"</ul></section>",1)
     require(not output.exists() or (output.is_dir() and not any(output.iterdir())),"output must be empty")
     output.mkdir(parents=True,exist_ok=True)

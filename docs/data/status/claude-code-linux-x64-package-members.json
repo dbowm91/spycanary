@@ -1,8 +1,10 @@
 {
   "artifact_id": "claude-code-linux-x64-package-members",
   "changed_at": "2026-12-31T05:27:48Z",
+  "last_checked_on": "2026-12-31",
   "last_good_scanned_at": "2026-12-31T05:16:39Z",
   "last_good_version": "2.1.358",
+  "last_successful_check_on": "2026-12-31",
   "schema_version": 1,
   "state": "healthy"
 }

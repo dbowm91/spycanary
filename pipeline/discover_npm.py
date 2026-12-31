@@ -68,6 +68,7 @@ def metadata(package, version):
 
 
 def candidate(row, meta):
+    require(isinstance(meta,dict),"malformed registry metadata")
     require(meta.get("name") == row["package"], "registry package identity mismatch")
     version = meta.get("version")
     require(isinstance(version, str) and VERSION.fullmatch(version) and len(version) <= 96, "invalid registry version")

@@ -146,10 +146,12 @@ downloads only new versions from the official registry, verifies SHA-512,
 and statically scans in private temporary scratch. Publication candidates
 contain only normalized public records and monitoring state. Existing records
 are immutable: validate the candidate as an extension of the previous
-snapshot before accepting any new version. Repeated unchanged versions neither
-download artifacts nor create new data commits. A failure transitions the
-monitor to stale (or untested if no prior result) without dropping the last
-good audit. Status timestamps are transition dates, not every check time.
+snapshot before accepting any new version. Repeated unchanged versions never download artifacts or modify immutable
+records. A status-only refresh records the UTC date of the most recent check
+and the most recent successful check (which may be metadata-only), at most
+once daily while unchanged. Repeated same-day checks are no-ops. A failure
+transitions the monitor to stale (or untested if no prior result) without
+dropping the last good audit. State transition time is distinct from check date.
 
 To rehearse locally without altering the source tree:
 
@@ -173,5 +175,5 @@ GitHub Pages must use the GitHub Actions source for this explicit deployment
 job; default branch Pages builds are not triggered by commits made using
 `GITHUB_TOKEN` ([official documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/creating-a-github-pages-site)).
 The owner can manually force a deployment after changing the source or after
-a failed deploy; unchanged ordinary scheduled checks do not redeploy. The
+a failed deploy; ordinary repeated same-day unchanged checks do not redeploy; the first check of a new UTC day refreshes the monitoring status and its dashboard. The
 existing website remains available while switching publication methods.

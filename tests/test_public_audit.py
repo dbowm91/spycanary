@@ -13,7 +13,7 @@ from unittest.mock import patch
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/"pipeline"))
 from public_audit import (audit,load_data,verify_extension,render_public,validate_record,
-                          canonical,resolve,REGISTRY,latest,set_status,write_data)
+                          canonical,resolve,REGISTRY,latest,set_status,write_data,validate_status,project)
 from discover_npm import candidate
 
 DATA=ROOT/"docs/data"
@@ -68,6 +68,39 @@ class Tests(unittest.TestCase):
             self.assertEqual(load_data(root/"stale"),load_data(root/"stale2"))
             verify_extension(DATA,root/"stale",ALLOW)
 
+    def test_daily_freshness_and_transition_dates(self):
+        statuses={};artifact="fixture-platform"
+        last={"version":"1.2.3","scanned_at":"2026-01-01T00:00:00Z"}
+        set_status(statuses,artifact,"healthy",last,"2026-01-02T01:00:00Z")
+        name=artifact+".json"
+        first,first_bytes=statuses[name]
+        set_status(statuses,artifact,"healthy",last,"2026-01-02T23:59:59Z")
+        self.assertEqual(statuses[name][1],first_bytes)
+        set_status(statuses,artifact,"healthy",last,"2026-01-03T00:00:00Z")
+        following=statuses[name][0]
+        self.assertEqual(following["changed_at"],first["changed_at"])
+        self.assertEqual(following["last_checked_on"],"2026-01-03")
+        self.assertEqual(following["last_successful_check_on"],"2026-01-03")
+        set_status(statuses,artifact,"stale_error",last,"2026-01-04T01:00:00Z")
+        stale,stale_bytes=statuses[name]
+        self.assertEqual(stale["last_checked_on"],"2026-01-04")
+        self.assertEqual(stale["last_successful_check_on"],"2026-01-03")
+        self.assertEqual(stale["changed_at"],"2026-01-04T01:00:00Z")
+        set_status(statuses,artifact,"stale_error",last,"2026-01-04T23:59:59Z")
+        self.assertEqual(statuses[name][1],stale_bytes)
+        set_status(statuses,artifact,"healthy",last,"2026-01-05T01:00:00Z")
+        recovered=statuses[name][0]
+        self.assertEqual(recovered["last_successful_check_on"],"2026-01-05")
+        self.assertEqual(recovered["changed_at"],"2026-01-05T01:00:00Z")
+        for field,value in (("last_checked_on","2026-02-31"),("last_successful_check_on","2026-01-06"),("last_successful_check_on","2026-01-04")):
+            with self.assertRaises(ValueError):validate_status({**recovered,field:value})
+        with self.assertRaises(ValueError):
+            set_status(statuses,artifact,"healthy",last,"2026-01-04T00:00:00Z")
+        with self.assertRaises(ValueError):
+            set_status(statuses,artifact,"stale_error",last,"2026-01-05T00:00:00Z")
+        set_status(statuses,"untested","untested_error",None,"2026-01-05T00:00:00Z")
+        self.assertIsNone(statuses["untested.json"][0]["last_successful_check_on"])
+
     def test_registry_rollback_retains_newest_record(self):
         records,_=load_data(DATA)
         target="claude-code-linux-x64-package-members"
@@ -116,6 +149,32 @@ class Tests(unittest.TestCase):
             self.assertEqual(v["observations"],[{"rule_id":"capability.telemetry.api","category":"telemetry","kind":"static_indicator","files_with_rule":1}])
             self.assertEqual(v["artifact_sha256"],hashlib.sha256(raw).hexdigest())
             self.assertEqual(set(out.iterdir()),{out/"records",out/"status"})
+            def incomplete(*args):
+                result=project(*args)
+                result["coverage"]["complete"]=False
+                result["coverage"]["skipped_count"]=1
+                return result
+            blocked=root/"incomplete"
+            with patch("public_audit.resolve",side_effect=lookup),patch("public_audit.release_time",return_value=("2026-12-30T00:00:00Z","https://registry.npmjs.org/@anthropic-ai%2Fclaude-code-linux-x64")),patch("discover_npm.fetch_archive",side_effect=fetch),patch("public_audit.project",side_effect=incomplete):
+                audit(DATA,blocked,ALLOW,SCANNER)
+            blocked_records,blocked_status=load_data(blocked)
+            self.assertEqual(blocked_records,load_data(DATA)[0])
+            self.assertEqual(blocked_status[target["artifact_id"]+".json"][0]["state"],"stale_error")
+            verify_extension(DATA,blocked,ALLOW)
+            self.assertFalse((blocked/"records"/p.name).exists())
+            empty=root/"empty"
+            write_data(empty,{}, {})
+            one=root/"allow.json"
+            one.write_bytes(canonical({"schema_version":1,"variants":[target]}))
+            first_error=root/"first-error"
+            with patch("public_audit.resolve",side_effect=lookup),patch("public_audit.release_time",return_value=("2026-12-30T00:00:00Z","https://registry.npmjs.org/@anthropic-ai%2Fclaude-code-linux-x64")),patch("discover_npm.fetch_archive",side_effect=fetch),patch("public_audit.project",side_effect=incomplete):
+                audit(empty,first_error,one,SCANNER)
+            first_records,first_status=load_data(first_error)
+            self.assertEqual(first_records,{})
+            status=first_status[target["artifact_id"]+".json"][0]
+            self.assertEqual(status["state"],"untested_error")
+            self.assertIsNone(status["last_successful_check_on"])
+            verify_extension(empty,first_error,one)
 
     def test_alias_requires_exact_wrapper_mapping(self):
         row=json.loads(ALLOW.read_text())["variants"][-1]
@@ -123,6 +182,13 @@ class Tests(unittest.TestCase):
         changed={**wrapper,"optionalDependencies":{"@openai/codex-linux-x64":"npm:@openai/codex@0.180.1-linux-x64"}}
         with patch("public_audit.metadata",side_effect=[wrapper,changed]):
             with self.assertRaises(ValueError):resolve(row)
+        for value in (None,12,{},[]):
+            malformed={**wrapper,"optionalDependencies":{"@openai/codex-linux-x64":value}}
+            with patch("public_audit.metadata",side_effect=[malformed,malformed]):
+                with self.assertRaises(ValueError):resolve(row)
+        for parent in (None,[]):
+            with patch("public_audit.metadata",return_value=parent):
+                with self.assertRaises(ValueError):resolve(row)
 
 
 if __name__=="__main__":unittest.main()
