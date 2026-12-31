@@ -53,9 +53,21 @@ def safe_member(name, seen):
     seen.add(normalized)
     return p
 
-def extract_tgz(archive, target):
-    """Strict regular USTAR members; reject extensions, links and special entries."""
+def extract_tgz(archive, target, checkpoint=None):
+    """Strict regular USTAR members; remove partial output on any failure."""
+    if checkpoint is not None:
+        require(checkpoint(), "fixture reservation revoked")
     target.mkdir(mode=0o700)
+    try:
+        _extract_tgz_into(archive, target, checkpoint)
+        if checkpoint is not None:
+            require(checkpoint(), "fixture reservation revoked")
+    except BaseException:
+        shutil.rmtree(target)
+        raise
+
+
+def _extract_tgz_into(archive, target, checkpoint):
     seen = set()
     expanded = 0
     entries = 0
@@ -64,6 +76,8 @@ def extract_tgz(archive, target):
     with gzip.open(archive, "rb") as src:
         def read(count, *, exact=True):
             nonlocal expanded
+            if checkpoint is not None:
+                require(checkpoint(), "fixture reservation revoked")
             data = src.read(count)
             expanded += len(data)
             require(expanded <= max_expanded, "expanded tar stream limit")
