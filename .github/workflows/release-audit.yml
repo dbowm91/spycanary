@@ -7,6 +7,7 @@ on:
       - 'pipeline/**'
       - 'dashboard/**'
       - 'docs/data/**'
+      - 'docs/api/**'
       - 'tests/**'
       - '.github/workflows/release-audit.yml'
   workflow_dispatch:
@@ -43,6 +44,8 @@ jobs:
           python3 pipeline/public_audit.py audit docs/data "${RUNNER_TEMP}/public-audit" pipeline/public-variants.json target/release/spycanary
           python3 pipeline/public_audit.py verify-extension docs/data "${RUNNER_TEMP}/public-audit" pipeline/public-variants.json
           python3 pipeline/public_audit.py render "${RUNNER_TEMP}/public-audit" "${RUNNER_TEMP}/preview"
+          mkdir -p "${RUNNER_TEMP}/preview/api/v1"
+          python3 pipeline/review_queue.py "${RUNNER_TEMP}/public-audit" pipeline/review-policy.json > "${RUNNER_TEMP}/preview/api/v1/review-jobs.json"
       - name: Retain only normalized public record candidates
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -72,6 +75,9 @@ jobs:
         run: |
           python3 pipeline/public_audit.py verify-extension docs/data "${RUNNER_TEMP}/public-audit" pipeline/public-variants.json
           python3 pipeline/public_audit.py render "${RUNNER_TEMP}/public-audit" "${RUNNER_TEMP}/site"
+          mkdir -p "${RUNNER_TEMP}/site/api/v1" docs/api/v1
+          python3 pipeline/review_queue.py "${RUNNER_TEMP}/public-audit" pipeline/review-policy.json > "${RUNNER_TEMP}/site/api/v1/review-jobs.json"
+          cp "${RUNNER_TEMP}/site/api/v1/review-jobs.json" docs/api/v1/review-jobs.json
           cp -a "${RUNNER_TEMP}/public-audit/." docs/data/
           cp "${RUNNER_TEMP}/site/index.html" "${RUNNER_TEMP}/site/style.css" "${RUNNER_TEMP}/site/filter.js" docs/
       - name: Publish only reviewed generated data and static assets
@@ -80,7 +86,7 @@ jobs:
           FORCE_DEPLOY: ${{ inputs.force_deploy }}
         run: |
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          git add -- docs/data docs/index.html docs/style.css docs/filter.js
+          git add -- docs/data docs/index.html docs/style.css docs/filter.js docs/api/v1/review-jobs.json
           if git diff --cached --quiet; then
             echo "No public record changes"
             echo "deploy=${FORCE_DEPLOY:-false}" >> "$GITHUB_OUTPUT"

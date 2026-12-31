@@ -1,0 +1,50 @@
+name: Offline review native tests
+on:
+  pull_request:
+    paths:
+      - 'Cargo.*'
+      - 'src/**'
+      - 'tests/review*'
+      - 'tests/test_review_worker.py'
+      - 'pipeline/review_queue.py'
+      - 'pipeline/review_worker.py'
+      - 'pipeline/review-*.json'
+      - '.github/workflows/review-native.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'Cargo.*'
+      - 'src/**'
+      - 'tests/review*'
+      - 'tests/test_review_worker.py'
+      - 'pipeline/review_queue.py'
+      - 'pipeline/review_worker.py'
+      - 'pipeline/review-*.json'
+      - '.github/workflows/review-native.yml'
+permissions:
+  contents: read
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2022]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install pinned toolchain
+        run: rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
+      - name: Format
+        run: cargo +1.89.0 fmt --check
+      - name: Test
+        run: cargo +1.89.0 test --locked
+      - name: Clippy
+        run: cargo +1.89.0 clippy --locked --all-targets -- -D warnings
+      - name: Local synthetic review worker
+        if: matrix.os != 'windows-2022'
+        run: |
+          cargo +1.89.0 build --release --locked
+          python3 -m unittest discover -s tests -p 'test_review_worker.py' -v

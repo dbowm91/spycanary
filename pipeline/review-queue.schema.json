@@ -1,0 +1,123 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "additionalProperties": false,
+  "description": "Shape only; the queue validator also requires canonical encoding, exact job IDs and immutable public record equivalence.",
+  "properties": {
+    "jobs": {
+      "items": {
+        "additionalProperties": false,
+        "properties": {
+          "archive_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "artifact_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$",
+            "type": "string"
+          },
+          "cpu": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$",
+            "type": "string"
+          },
+          "job_id": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "limits_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "os": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$",
+            "type": "string"
+          },
+          "package": {
+            "maxLength": 128,
+            "pattern": "^(@[a-z0-9][a-z0-9_.-]*/)?[a-z0-9][a-z0-9_.-]*$",
+            "type": "string"
+          },
+          "record_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "registry_integrity": {
+            "pattern": "^sha512-[A-Za-z0-9+/]{86}==$",
+            "type": "string"
+          },
+          "report_sha256": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "requested_at": {
+            "format": "date-time",
+            "type": "string"
+          },
+          "review_policy_id": {
+            "const": "metadata-only-v1"
+          },
+          "review_profile_id": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$",
+            "type": "string"
+          },
+          "ruleset_version": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$",
+            "type": "string"
+          },
+          "scanner_version": {
+            "pattern": "^[A-Za-z0-9][A-Za-z0-9_.+-]{0,95}$",
+            "type": "string"
+          },
+          "scope": {
+            "const": "verified-tgz-all-regular-members"
+          },
+          "source_url": {
+            "maxLength": 512,
+            "pattern": "^https://registry\\.npmjs\\.org/",
+            "type": "string"
+          },
+          "version": {
+            "maxLength": 96,
+            "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:-[A-Za-z0-9.-]+)?$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "archive_sha256",
+          "artifact_id",
+          "cpu",
+          "job_id",
+          "limits_sha256",
+          "os",
+          "package",
+          "record_sha256",
+          "registry_integrity",
+          "report_sha256",
+          "requested_at",
+          "review_policy_id",
+          "review_profile_id",
+          "ruleset_version",
+          "scanner_version",
+          "scope",
+          "source_url",
+          "version"
+        ],
+        "type": "object"
+      },
+      "maxItems": 500,
+      "type": "array"
+    },
+    "policy_id": {
+      "const": "metadata-only-v1"
+    },
+    "schema_version": {
+      "const": 1
+    }
+  },
+  "required": [
+    "schema_version",
+    "policy_id",
+    "jobs"
+  ],
+  "title": "SpyCanary immutable review queue v1",
+  "type": "object"
+}

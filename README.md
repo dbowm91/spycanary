@@ -48,3 +48,124 @@ python3 dashboard/build.py dashboard/demo/manifest.json demo-site
 ```
 
 See [dashboard and acquisition workflow](docs/dashboard.md) for the manifest format and limitations. The demo is synthetic; no dashboard is deployed.
+
+## Optional offline model-review boundary
+
+The offline reviewer is separate from the public static report and never calls
+a model or runs an inspected program. It currently supports verified
+regular-member npm TGZ archives on Linux and macOS. Retain the original archive
+from the verified acquisition and the private `report.json` and `receipt.json`
+produced by the immutable npm history workflow. The receipt must describe a
+complete full-package scan, not only one selected binary.
+
+```sh
+cargo build --release --locked
+target/release/spycanary review export release.tgz report.json receipt.json > packet.json
+# Supply only packet.json to your explicitly selected reviewer.
+# Save the reviewer's JSON result in result.json; do not execute its text.
+target/release/spycanary review validate packet.json result.json
+```
+
+Export verifies the canonical report digest, source URL and archive identity
+against the supplied receipt, streams the original archive through bounded gzip
+and regular-only TAR validation, recomputes every file's hash and static findings
+against the report, and checks both archive SHA-256 and registry SHA-512
+integrity. It does not extract files or read any member path from the host
+filesystem. Explicit input files are opened through no-follow directory
+descriptors; use physical paths, not symlinks or parent traversals. Matching
+supplied integrity is not a publisher signature or an independent proof of a
+registry's trustworthiness.
+
+The packet contains only fixed rule/category/marker IDs, file hashes, formats,
+sizes, entropy, bounded offsets/lengths, and provenance/coverage summary.
+Identical files are deduplicated by content hash. Evidence is ordered
+deterministically, prioritizing case markers, then capabilities, Unicode
+markers and heuristics; at most 64 entries or 48 KiB of JSON are exported.
+The omitted-evidence count does not represent all possible capabilities.
+No raw member names, snippets, decoded payloads, credentials or commands
+are included. Metadata can still reveal artifact characteristics: do not
+send private/proprietary material to a remote service without authorization.
+
+The reviewer result must use this shape (replace the digest and evidence ID
+with exact values from the packet):
+
+```json
+{
+  "schema_version": 1,
+  "packet_sha256": "PACKET_HASH",
+  "report_sha256": "REPORT_HASH",
+  "runtime_behavior": "untested",
+  "items": [
+    {
+      "evidence_ids": ["EVIDENCE_ID"],
+      "classification": "needs_human_review",
+      "confidence": "low",
+      "rationale": "Static reference only; inspect the surrounding implementation manually."
+    }
+  ]
+}
+```
+
+Accepted classifications are `benign_compatible`, `needs_human_review`,
+`unresolved`, and `privacy_relevant_static`. Confidence (low/medium/high)
+describes the reviewer's triage, not verified runtime behavior. The validator
+rejects unknown fields, fabricated or duplicate evidence IDs, unsupported
+labels, identity mismatch, and oversized or control-character-containing
+rationales. It emits only a local structural-validation receipt with
+classification counts and a human-review-required flag; it never echoes or
+executes the model's rationale. Missing evidence is explicitly counted as
+unreviewed. The receipt does not establish that an inference is true or
+authorize any public assertion.
+
+Keep the packet, result and archive private. Reviewers should have no shell,
+filesystem access, repository write credentials or access to API keys. A
+locally hosted harness that proxies remote inference still sends prompts
+outside the machine. The optional boundary does not configure that harness,
+publish annotations or change the scheduled public audit.
+
+## Local review-worker protocol (fixture rehearsal)
+
+A separate local queue protocol can associate a review request with an
+immutable public full-package observation. The checked-in policy example
+is **disabled**. The static review-jobs manifest is empty by default; no
+background daemon, model, API key, repo token or review publication is enabled.
+
+```sh
+python3 pipeline/review_queue.py docs/data pipeline/review-policy.example.json
+```
+
+For a private local rehearsal, copy the policy example, explicitly enable it
+and choose the approved artifact IDs/profile and **individual records**
+(artifact ID, exact version, SHA-256 of normalized record JSON). Generate a queue, inspect it,
+and use `--only-job JOB_ID` to select one exact existing observation. The
+fixture worker accepts exactly one job and its matching verified local archive:
+
+```sh
+python3 pipeline/review_queue.py docs/data private-policy.json --only-job JOB_ID > private-queue.json
+python3 pipeline/review_worker.py private-queue.json docs/data pipeline/review-worker.example.json private-state release.tgz target/release/spycanary
+```
+
+Run with physical paths and a new private state directory on Linux or macOS.
+The local worker checks the normalized record and queue identity, verifies
+the supplied archive, reproduces the exact canonical report SHA-256,
+exports a metadata-only evidence packet, runs a fixed **synthetic** stdin/stdout
+reviewer, and invokes the offline validator. It retains the packet, synthetic
+result, validation and explicit fixture receipt for human review. No actual
+model is invoked and there is no publication operation. Do not publish these
+fixture results.
+
+The local SQLite ledger is durable, allows one lease, and deduplicates the
+same job on reruns. Failed acquisitions or validation are bounded to two
+attempts with backoff; an expired lease recovers, including a retained result
+after a crash without rerunning the reviewer. The queue polling transport
+helper has a pinned repository-derived HTTPS origin, ETag and bounded
+backoff, but the foundation does not launch or schedule polling. Its network
+path is tested with a fake transport, not an active public endpoint.
+
+The fake subprocess uses explicit arguments, no shell, a scrubbed environment,
+bounded stdin/stdout, timeout and a private empty working directory. This is
+**not** a sandbox for arbitrary model harnesses. Actual mcode or another
+configured harness must have an appropriate OS sandbox/tool restrictions and
+an explicitly authorized local profile before replacing the fixture adapter.
+A separate credential-isolated, human-approved publication step would be
+required for any public advisory annotation.
