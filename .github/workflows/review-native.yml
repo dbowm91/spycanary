@@ -5,6 +5,10 @@ on:
       - 'Cargo.*'
       - 'src/**'
       - 'tests/review*'
+      - 'tests/test_review_worker.py'
+      - 'pipeline/review_queue.py'
+      - 'pipeline/review_worker.py'
+      - 'pipeline/review-*.json'
       - '.github/workflows/review-native.yml'
   push:
     branches: [main]
@@ -12,6 +16,10 @@ on:
       - 'Cargo.*'
       - 'src/**'
       - 'tests/review*'
+      - 'tests/test_review_worker.py'
+      - 'pipeline/review_queue.py'
+      - 'pipeline/review_worker.py'
+      - 'pipeline/review-*.json'
       - '.github/workflows/review-native.yml'
 permissions:
   contents: read
@@ -35,3 +43,8 @@ jobs:
         run: cargo +1.89.0 test --locked
       - name: Clippy
         run: cargo +1.89.0 clippy --locked --all-targets -- -D warnings
+      - name: Local synthetic review worker
+        if: matrix.os != 'windows-2022'
+        run: |
+          cargo +1.89.0 build --release --locked
+          python3 -m unittest discover -s tests -p 'test_review_worker.py' -v
