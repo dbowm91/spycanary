@@ -5,13 +5,14 @@ from pathlib import Path
 import sys
 import subprocess
 import tempfile
+import threading
 import unittest
 from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "pipeline"))
 from discover_npm import canonical
-from review_daemon import (REF_URL, RAW_ROOT, REPOSITORY, SnapshotLedger, poll_once,
+from review_daemon import (REF_URL, RAW_ROOT, REPOSITORY, SnapshotLedger, SnapshotRefresh, poll_once,
                            read_snapshot)
 from review_queue import build_job, encode_queue, job_identity
 
@@ -222,6 +223,85 @@ class LedgerTests(unittest.TestCase):
                 ledger.reconcile(A, [JOB], 3700)
                 self.assertFalse(ledger.heartbeat_fixture(lease, 3700))
             finally:
+                ledger.close()
+
+    def test_refresh_owner_heartbeats_and_observes_revocation(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = SnapshotLedger(Path(temp).resolve() / "state", SETTINGS)
+            release = threading.Event()
+            entered = threading.Event()
+            owner_thread = threading.get_ident()
+            fake = Fake(commit=B, enabled=False)
+
+            def blocked(url, maximum, deadline):
+                self.assertNotEqual(threading.get_ident(), owner_thread)
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError()
+                return fake(url, maximum, deadline)
+
+            refresh = SnapshotRefresh(ledger, SETTINGS, blocked)
+            try:
+                ledger.reconcile(A, [JOB], 100)
+                lease = ledger.claim_fixture(JOB["job_id"], "fixture-model-v1",
+                                             "1" * 64, "2" * 64, 160)
+                self.assertTrue(refresh.checkpoint(lease, 190))
+                self.assertTrue(entered.wait(5))
+                worker = refresh.worker
+                self.assertTrue(refresh.checkpoint(lease, 250))
+                self.assertIs(refresh.worker, worker)
+                self.assertEqual(ledger.summary(250)["commit"], A)
+                release.set()
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+                self.assertFalse(refresh.checkpoint(lease, 260))
+                self.assertEqual(ledger.summary(260)["commit"], B)
+                self.assertEqual(ledger.meta("checked_at"), "190")
+                self.assertEqual(ledger.summary(260)["revoked"], 1)
+                self.assertIsNone(ledger.fixture_receipt(lease["execution_id"]))
+            finally:
+                release.set()
+                if refresh.worker:
+                    refresh.worker.join(5)
+                ledger.close()
+
+    def test_refresh_discards_late_result_and_keeps_one_slot(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = SnapshotLedger(Path(temp).resolve() / "state", SETTINGS)
+            release = threading.Event()
+            entered = threading.Event()
+            ticks = [0]
+            fake = Fake(commit=B)
+
+            def blocked(url, maximum, deadline):
+                entered.set()
+                if not release.wait(5):
+                    raise TimeoutError()
+                return fake(url, maximum, deadline)
+
+            refresh = SnapshotRefresh(ledger, SETTINGS, blocked, lambda: ticks[0])
+            try:
+                ledger.reconcile(A, [JOB], 100)
+                lease = ledger.claim_fixture(JOB["job_id"], "fixture-model-v1",
+                                             "1" * 64, "2" * 64, 160)
+                self.assertTrue(refresh.checkpoint(lease, 190))
+                self.assertTrue(entered.wait(5))
+                worker = refresh.worker
+                ticks[0] = 181
+                self.assertFalse(refresh.checkpoint(lease, 200))
+                self.assertEqual(refresh.step(201), "stale_error")
+                self.assertIs(refresh.worker, worker)
+                release.set()
+                worker.join(5)
+                self.assertFalse(worker.is_alive())
+                self.assertEqual(refresh.step(202), "stale_error")
+                self.assertEqual(ledger.summary(202)["commit"], A)
+                self.assertEqual(ledger.summary(202)["snapshot_status"], "stale_error")
+                self.assertFalse(ledger.heartbeat_fixture(lease, 203))
+            finally:
+                release.set()
+                if refresh.worker:
+                    refresh.worker.join(5)
                 ledger.close()
 
     def test_single_process_and_reconfiguration(self):

@@ -6,6 +6,8 @@ import json
 import os
 from pathlib import Path
 import re
+import queue
+import threading
 import sqlite3
 import stat
 import sys
@@ -33,6 +35,7 @@ REF_URL = "https://api.github.com/repos/" + REPOSITORY + "/git/ref/heads/main"
 RAW_ROOT = "https://raw.githubusercontent.com/" + REPOSITORY + "/"
 COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 POLL_SECONDS = 300
+REFRESH_LEAD_SECONDS = 210
 MAX_POLICY_BYTES = 64 * 1024
 SNAPSHOT_SECONDS = 180
 LEASE_SECONDS = 90
@@ -221,8 +224,13 @@ class SnapshotLedger:
     def set_meta(self, key, value):
         self.connection.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, str(value)))
 
-    def reconcile(self, commit, jobs, now):
+    def reconcile(self, commit, jobs, now, checked_at=None):
         commit_sha(commit)
+        if checked_at is None:
+            checked_at = now
+        else:
+            require(checked_at <= now < checked_at + POLL_SECONDS,
+                    "invalid snapshot observation time")
         db = self.connection
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -245,9 +253,9 @@ class SnapshotLedger:
                        (SELECT id FROM jobs WHERE active=1)""", (now + 60,))
             self.set_meta("commit", commit)
             self.set_meta("status", "fresh")
-            self.set_meta("checked_at", now)
+            self.set_meta("checked_at", checked_at)
             self.set_meta("failures", 0)
-            self.set_meta("next_poll", now + POLL_SECONDS)
+            self.set_meta("next_poll", checked_at + POLL_SECONDS)
             db.execute("COMMIT")
         except BaseException:
             db.execute("ROLLBACK")
@@ -437,6 +445,81 @@ class SnapshotLedger:
         return {"snapshot_status": status, "commit": self.meta("commit") or None,
                 "last_known_flagged": active, "revoked": total - active,
                 "execution_enabled": False, "publication": False}
+
+
+class SnapshotRefresh:
+    """Owner-thread refresh seam; one outstanding fetch, no off-owner database use."""
+    def __init__(self, ledger, settings, fetcher=get_bytes, monotonic=time.monotonic):
+        self.ledger = ledger
+        self.settings = json.loads(canonical(settings))
+        self.fetcher = fetcher
+        self.monotonic = monotonic
+        self.worker = None
+        self.result = queue.Queue(maxsize=1)
+        self.started = None
+        self.deadline = None
+        self.discard = False
+        self.last_now = None
+
+    def _fetch(self):
+        try:
+            result = read_snapshot(self.settings, self.fetcher)
+        except Exception:
+            result = None
+        self.result.put_nowait(result)
+
+    def step(self, now):
+        """Never waits for the network. Consume a completed snapshot or start one."""
+        backwards = self.last_now is not None and now < self.last_now
+        self.last_now = now
+        if self.worker is not None:
+            if not self.discard and (backwards or now < self.started
+                                     or self.monotonic() >= self.deadline):
+                self.discard = True
+                self.ledger.stale(now)
+            if self.worker.is_alive():
+                return "stale_error" if self.discard else "pending"
+            self.worker.join(0)
+            self.worker = None
+            result = self.result.get_nowait()
+            if self.discard:
+                return "stale_error"
+            if result is None:
+                self.ledger.stale(now)
+                return "stale_error"
+            try:
+                commit, jobs = result
+                # Do not extend the snapshot's freshness by network latency.
+                self.ledger.reconcile(commit, jobs, now, checked_at=self.started)
+                return "updated"
+            except (ValueError, OSError, TypeError, KeyError, sqlite3.Error, RecursionError):
+                self.ledger.stale(now)
+                return "stale_error"
+
+        checked = int(self.ledger.meta("checked_at", "-1"))
+        due = int(self.ledger.meta("next_poll", "0"))
+        if self.ledger.snapshot_fresh(now):
+            due = min(due, checked + POLL_SECONDS - REFRESH_LEAD_SECONDS)
+        if not backwards and checked <= now < due:
+            return "idle"
+        self.started = now
+        self.deadline = self.monotonic() + SNAPSHOT_SECONDS
+        self.discard = False
+        # Daemon thread performs trusted bounded fetch only. If a system call
+        # stalls, retain this one outstanding slot and fail closed.
+        worker = threading.Thread(target=self._fetch, daemon=True)
+        try:
+            worker.start()
+        except RuntimeError:
+            self.ledger.stale(now)
+            return "stale_error"
+        self.worker = worker
+        return "pending"
+
+    def checkpoint(self, lease, now):
+        """Drive refresh and renew only the current reservation on the owner."""
+        self.step(now)
+        return self.ledger.heartbeat_fixture(lease, now)
 
 
 def poll_once(ledger, settings, now, fetcher=get_bytes):
