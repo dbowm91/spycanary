@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import sys
 import time
+import tempfile
 import uuid
 try:
     import fcntl
@@ -24,7 +25,8 @@ from discover_npm import VERSION, canonical
 from public_audit import MAX_RECORD_BYTES
 from review_queue import (JOB_FIELDS, MAX_JOBS, MAX_QUEUE_BYTES, POLICY_ID, build_job,
                           encode_queue, exact_fields)
-from review_worker import config, private_root, MAX_LEDGER_JOBS
+from review_worker import (config, private_root, MAX_LEDGER_JOBS, prepare_fixture,
+                           FAKE_ADAPTER, MAX_PACKET, MAX_RESULT)
 
 REPOSITORY = "dbowm91/spycanary"
 REF_URL = "https://api.github.com/repos/" + REPOSITORY + "/git/ref/heads/main"
@@ -150,6 +152,7 @@ class SnapshotLedger:
         require(os.name == "posix" and fcntl is not None, "local daemon requires POSIX state handling")
         require(settings["repository"] == REPOSITORY, "unexpected daemon repository")
         root = private_root(root)
+        self.root = root
         db = root / "snapshot.sqlite3"
         if not db.exists():
             try:
@@ -182,6 +185,10 @@ class SnapshotLedger:
             id TEXT PRIMARY KEY, body BLOB NOT NULL, active INTEGER NOT NULL CHECK(active IN (0, 1))
           );
           CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS fixture_receipts (
+            id TEXT PRIMARY KEY, receipt BLOB NOT NULL, packet BLOB NOT NULL,
+            result BLOB NOT NULL, validation BLOB NOT NULL
+          );
           CREATE TABLE IF NOT EXISTS execution_leases (
             id TEXT PRIMARY KEY, job_id TEXT NOT NULL, contract BLOB NOT NULL,
             attempts INTEGER NOT NULL, next_at INTEGER NOT NULL,
@@ -288,6 +295,9 @@ class SnapshotLedger:
         try:
             self.expire_leases(now)
             job = db.execute("SELECT body FROM jobs WHERE id=? AND active=1", (job_id,)).fetchone()
+            if db.execute("SELECT 1 FROM fixture_receipts WHERE id=?", (execution_id,)).fetchone():
+                db.execute("COMMIT")
+                return None
             if not self.snapshot_fresh(now) or not job or db.execute(
                     "SELECT 1 FROM execution_leases WHERE nonce IS NOT NULL").fetchone():
                 db.execute("COMMIT")
@@ -350,6 +360,72 @@ class SnapshotLedger:
         except BaseException:
             db.execute("ROLLBACK")
             raise
+
+    def _current_fixture(self, lease, now):
+        # Caller owns the write transaction. Compare the full reservation, not just its ID.
+        self.expire_leases(now)
+        return self.connection.execute("""SELECT jobs.body FROM execution_leases
+            JOIN jobs ON jobs.id=execution_leases.job_id
+            WHERE execution_leases.id=? AND nonce=? AND contract=? AND attempts=?
+            AND jobs.active=1 AND jobs.body=?""",
+            (lease["execution_id"], lease["nonce"], canonical(lease["contract"]),
+             lease["attempt"], canonical(lease["job"]))).fetchone() is not None
+
+    def complete_fixture(self, lease, archive, scanner, now=None):
+        """Reproduce and validate the fixed offline fixture; atomically retain private bytes."""
+        clock = time.time if now is None else lambda: now
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            current = self._current_fixture(lease, int(clock()))
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+        if not current:
+            return False
+        job = lease["job"]
+        with tempfile.TemporaryDirectory(prefix="snapshot-fixture-", dir=self.root) as temp:
+            prepared, validated = prepare_fixture(job, archive, scanner.resolve(strict=True), Path(temp))
+            packet = (prepared / "packet.json").read_bytes()
+            result = (prepared / "result.json").read_bytes()
+            validation = (prepared / "validation.json").read_bytes()
+            require(len(packet) <= MAX_PACKET and len(result) <= MAX_RESULT
+                    and len(validation) <= MAX_RESULT, "fixture receipt limit")
+            require(validated["report_sha256"] == job["report_sha256"]
+                    and validated["human_review_required"] is True, "fixture validation identity mismatch")
+            packet_id = sha(json.loads(packet)["packet_sha256"])
+            receipt = canonical({
+                "schema_version": 1, "execution_id": lease["execution_id"],
+                "nonce": lease["nonce"], "attempt": lease["attempt"],
+                "contract": lease["contract"], "archive_sha256": job["archive_sha256"],
+                "report_sha256": job["report_sha256"], "packet_sha256": packet_id,
+                "result_sha256": sha(validated["result_sha256"]),
+                "packet_bytes_sha256": hashlib.sha256(packet).hexdigest(),
+                "result_bytes_sha256": hashlib.sha256(result).hexdigest(),
+                "validation_bytes_sha256": hashlib.sha256(validation).hexdigest(),
+                "adapter": FAKE_ADAPTER, "mode": "synthetic_fixture",
+                "publication": False, "human_review_required": True
+            })
+            db.execute("BEGIN IMMEDIATE")
+            try:
+                if not self._current_fixture(lease, int(clock())):
+                    db.execute("COMMIT")
+                    return False
+                db.execute("INSERT INTO fixture_receipts VALUES(?,?,?,?,?)",
+                           (lease["execution_id"], receipt, packet, result, validation))
+                db.execute("""UPDATE execution_leases SET nonce=NULL, lease_until=NULL,
+                    deadline=NULL, observed_at=NULL WHERE id=?""", (lease["execution_id"],))
+                db.execute("COMMIT")
+                return True
+            except BaseException:
+                db.execute("ROLLBACK")
+                raise
+
+    def fixture_receipt(self, execution_id):
+        row = self.connection.execute("SELECT receipt FROM fixture_receipts WHERE id=?",
+                                      (sha(execution_id),)).fetchone()
+        return json.loads(row[0]) if row else None
 
     def summary(self, now):
         active = self.connection.execute("SELECT COUNT(*) FROM jobs WHERE active=1").fetchone()[0]

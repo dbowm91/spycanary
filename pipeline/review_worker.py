@@ -295,6 +295,29 @@ def fixture_receipt(job,validated):
             "report_sha256":validated["report_sha256"],"result_sha256":validated["result_sha256"]}
 
 
+def prepare_fixture(job, archive, scanner, private):
+    """Reproduce the pinned artifact and validate a fixed synthetic response."""
+    original=private/"release.tgz";copy_verified_archive(archive,original,job)
+    members=private/"members";extract_tgz(original,members)
+    report=private/"report.json"
+    raw=scanner_output(scanner,["scan",members,"--artifact-id",job["artifact_id"],"--version",job["version"],"--source-url",job["source_url"],"--archive-sha256",job["archive_sha256"]],report,MAX_REPORT,300)
+    require(hashlib.sha256(raw).hexdigest()==job["report_sha256"],"canonical report changed")
+    receipt={k:job[k] for k in ("artifact_id","version","package","os","cpu","source_url","registry_integrity","scope","archive_sha256","report_sha256")}
+    receipt["scanned_at"]=job["requested_at"]
+    rp=private/"receipt.json";private_write(rp,canonical(receipt))
+    prepared=private/"prepared";prepared.mkdir(mode=0o700)
+    packet=scanner_output(scanner,["review","export",original,report,rp],prepared/"packet.json",MAX_PACKET,300)
+    p=json.loads(packet)
+    require(p["body"]["limits_sha256"]==job["limits_sha256"] and p["body"]["ruleset_version"]==job["ruleset_version"] and p["body"]["scanner_version"]==job["scanner_version"],"review packet contract mismatch")
+    isolated=private/"fixture-cwd";isolated.mkdir(mode=0o700)
+    response=bounded_process([str(Path(sys.executable).resolve()),"-I","-S","-c",FAKE_SCRIPT],packet,isolated)
+    private_write(prepared/"result.json",response)
+    result=scanner_output(scanner,["review","validate",prepared/"packet.json",prepared/"result.json"],prepared/"validation.json",MAX_RESULT,30)
+    v=json.loads(result)
+    require(v["human_review_required"] is True and v["report_sha256"]==job["report_sha256"],"invalid local validation receipt")
+    return prepared, v
+
+
 def run_fixture(ledger,archive,scanner,now=None):
     """One explicit local fixture job; no external model or network calls."""
     clock=time.time if now is None else lambda:now
@@ -323,24 +346,7 @@ def run_fixture(ledger,archive,scanner,now=None):
             return "awaiting_human_review"
         with tempfile.TemporaryDirectory(prefix="fixture-",dir=ledger.root) as tmp:
             private=Path(tmp)
-            original=private/"release.tgz";copy_verified_archive(archive,original,job)
-            members=private/"members";extract_tgz(original,members)
-            report=private/"report.json"
-            raw=scanner_output(scanner,["scan",members,"--artifact-id",job["artifact_id"],"--version",job["version"],"--source-url",job["source_url"],"--archive-sha256",job["archive_sha256"]],report,MAX_REPORT,300)
-            require(hashlib.sha256(raw).hexdigest()==job["report_sha256"],"canonical report changed")
-            receipt={k:job[k] for k in ("artifact_id","version","package","os","cpu","source_url","registry_integrity","scope","archive_sha256","report_sha256")}
-            receipt["scanned_at"]=job["requested_at"]
-            rp=private/"receipt.json";private_write(rp,canonical(receipt))
-            prepared=private/"prepared";prepared.mkdir(mode=0o700)
-            packet=scanner_output(scanner,["review","export",original,report,rp],prepared/"packet.json",MAX_PACKET,300)
-            p=json.loads(packet)
-            require(p["body"]["limits_sha256"]==job["limits_sha256"] and p["body"]["ruleset_version"]==job["ruleset_version"] and p["body"]["scanner_version"]==job["scanner_version"],"review packet contract mismatch")
-            isolated=private/"fixture-cwd";isolated.mkdir(mode=0o700)
-            response=bounded_process([str(Path(sys.executable).resolve()),"-I","-S","-c",FAKE_SCRIPT],packet,isolated)
-            private_write(prepared/"result.json",response)
-            result=scanner_output(scanner,["review","validate",prepared/"packet.json",prepared/"result.json"],prepared/"validation.json",MAX_RESULT,30)
-            v=json.loads(result)
-            require(v["human_review_required"] is True and v["report_sha256"]==job["report_sha256"],"invalid local validation receipt")
+            prepared, v = prepare_fixture(job, archive, scanner, private)
             private_write(prepared/"worker.json",canonical(fixture_receipt(job,v)))
             require(not final.exists(),"result already retained")
             prepared.rename(final)

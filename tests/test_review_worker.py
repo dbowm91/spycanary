@@ -16,7 +16,8 @@ sys.path.insert(0,str(ROOT/"pipeline"))
 from public_audit import project,validate_record,write_data
 from discover_npm import canonical
 from review_queue import compile_queue,validate_queue,encode_queue,job_identity
-from review_worker import Ledger,poll_once,run_fixture,bounded_process,config
+from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture
+from review_daemon import SnapshotLedger
 
 PROFILE="owner-local-review-v1"
 ARTIFACT="fixture-linux-x64-package-members"
@@ -128,6 +129,73 @@ class Tests(unittest.TestCase):
             self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,1001),"idle")
             self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,1060),"retry_or_failed")
             self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,5000),"idle")
+
+    def test_snapshot_fixture_completion_retains_exact_validated_bytes(self):
+        job=self.jobs[0]
+        args=(job["job_id"],"fixture-model-v1","1"*64,"2"*64)
+        state=self.root/"snapshot"
+        snapshot=SnapshotLedger(state,SETTINGS)
+        snapshot.reconcile("a"*40,[job],100)
+        lease=snapshot.claim_fixture(*args,101)
+        self.assertTrue(snapshot.complete_fixture(lease,self.archive,SCANNER,102))
+        receipt=snapshot.fixture_receipt(lease["execution_id"])
+        self.assertEqual(receipt["contract"],lease["contract"])
+        self.assertEqual(receipt["nonce"],lease["nonce"])
+        self.assertEqual(receipt["report_sha256"],job["report_sha256"])
+        self.assertEqual(receipt["archive_sha256"],job["archive_sha256"])
+        self.assertFalse(receipt["publication"])
+        packet,result,validation=snapshot.connection.execute(
+            "SELECT packet,result,validation FROM fixture_receipts WHERE id=?",
+            (lease["execution_id"],)).fetchone()
+        for name,raw in (("packet",packet),("result",result),("validation",validation)):
+            self.assertEqual(receipt[name+"_bytes_sha256"],hashlib.sha256(raw).hexdigest())
+            self.assertNotIn(b"PRIVATE_DO_NOT_EXPORT",raw)
+        self.assertEqual(receipt["packet_sha256"],json.loads(packet)["packet_sha256"])
+        self.assertEqual(receipt["result_sha256"],json.loads(validation)["result_sha256"])
+        self.assertTrue(json.loads(validation)["human_review_required"])
+        snapshot.close()
+        snapshot=SnapshotLedger(state,SETTINGS)
+        try:
+            snapshot.reconcile("b"*40,[job],400)
+            self.assertEqual(snapshot.fixture_receipt(lease["execution_id"]),receipt)
+            self.assertIsNone(snapshot.claim_fixture(*args,401))
+            with patch("review_daemon.prepare_fixture",side_effect=AssertionError("must not rerun")):
+                self.assertFalse(snapshot.complete_fixture(lease,self.archive,SCANNER,401))
+        finally:
+            snapshot.close()
+
+    def test_snapshot_fixture_rejects_tampering_and_revocation(self):
+        job=self.jobs[0]
+        args=(job["job_id"],"fixture-model-v1","1"*64,"2"*64)
+        snapshot=SnapshotLedger(self.root/"snapshot",SETTINGS)
+        try:
+            snapshot.reconcile("a"*40,[job],100)
+            lease=snapshot.claim_fixture(*args,101)
+            with patch("review_daemon.prepare_fixture",side_effect=AssertionError("must not invoke")):
+                for changed in ({**lease,"nonce":"wrong"},
+                                {**lease,"job":{**job,"archive_sha256":"0"*64}},
+                                {**lease,"contract":{**lease["contract"],"skill_sha256":"0"*64}}):
+                    self.assertFalse(snapshot.complete_fixture(changed,self.archive,SCANNER,102))
+            bad=self.root/"bad.tgz"
+            bad.write_bytes(b"altered")
+            with self.assertRaises(ValueError):
+                snapshot.complete_fixture(lease,bad,SCANNER,102)
+            self.assertIsNone(snapshot.fixture_receipt(lease["execution_id"]))
+            def revoke_after_validation(*a):
+                value=prepare_fixture(*a)
+                snapshot.reconcile("b"*40,[],103)
+                snapshot.reconcile("c"*40,[job],104)
+                return value
+            with patch("review_daemon.prepare_fixture",side_effect=revoke_after_validation):
+                self.assertFalse(snapshot.complete_fixture(lease,self.archive,SCANNER,105))
+            self.assertIsNone(snapshot.fixture_receipt(lease["execution_id"]))
+            retry=snapshot.claim_fixture(*args,164)
+            self.assertIsNotNone(retry)
+            snapshot.stale(165)
+            with patch("review_daemon.prepare_fixture",side_effect=AssertionError("must not invoke")):
+                self.assertFalse(snapshot.complete_fixture(retry,self.archive,SCANNER,166))
+        finally:
+            snapshot.close()
 
     def test_process_output_timeout_and_env_scrub(self):
         script=str(Path(sys.executable).resolve())

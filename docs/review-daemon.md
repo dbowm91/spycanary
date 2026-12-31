@@ -37,8 +37,8 @@ if the local wall clock moves backwards.
 
 The summary fields `last_known_flagged` and `revoked` are historical local
 counts, not execution authorization. Both `execution_enabled` and
-`publication` are always false. No local model, registry download or
-subprocess invocation is part of this daemon. An empty queue is expected until
+`publication` are always false. The poll-only CLI never starts a local model, registry download or
+subprocess. An empty queue is expected until
 a maintainer explicitly selects an immutable build in the policy and its
 generated queue is committed. The existing offline fixture worker remains
 separate and synthetic.
@@ -74,10 +74,18 @@ identifier and exact prompt and skill SHA-256 revisions. One reservation may
 exist at a time, with a 90-second renewable lease, a one-hour absolute deadline,
 a two-attempt limit, and a 60-second retry delay. No CLI command starts these
 reservations. They are a tested prerequisite for the future fixture runner,
-not a model adapter or result acceptance interface.
+not a model adapter.
 
 A failed or expired snapshot, removed job, expired lease or backwards clock
 invalidates its nonce; subsequent reflagging never restores a revoked nonce.
-The poller and reservations share the same SQLite transaction boundary. This
-does not yet authorize a validated result to be retained: actual packet
-validation, fixture orchestration and final receipt acceptance remain separate.
+The poller and reservations share the same SQLite transaction boundary. The internal offline fixture completion method reuses the existing archive
+verification, scanner, fixed synthetic subprocess and Rust validator. It
+checks the full reservation before processing and again in the same SQLite
+transaction that retains the packet, result and validation bytes, plus their
+receipt. Revocation or expiry during work discards the output. A completed
+execution identity cannot be claimed again, including after restart. Only
+synthetic fixtures use this path; no CLI launches it, no real model is
+involved and no result is published. The bounded fixture must finish within
+its current lease; a future slow-model adapter needs heartbeat orchestration.
+A crash before the atomic commit may require a retry; after commit the receipt
+is durable and no repeat occurs.
