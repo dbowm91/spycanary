@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "variants": [
+    {"artifact_id":"claude-code-linux-x64-package-members","package":"@anthropic-ai/claude-code-linux-x64","os":"linux","cpu":"x64"},
+    {"artifact_id":"claude-code-darwin-arm64-package-members","package":"@anthropic-ai/claude-code-darwin-arm64","os":"darwin","cpu":"arm64"},
+    {"artifact_id":"codex-linux-x64-package-members","package":"@openai/codex","os":"linux","cpu":"x64","alias":{"parent_package":"@openai/codex","dependency":"@openai/codex-linux-x64"}}
+  ]
+}

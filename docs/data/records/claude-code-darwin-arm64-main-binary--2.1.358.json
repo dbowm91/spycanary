@@ -1,0 +1,64 @@
+{
+  "archive_sha256": "bb345530426aaeb2bf1b40647c33735f4f14af0ba16f0ff03e4e618aa07310ee",
+  "artifact_id": "claude-code-darwin-arm64-main-binary",
+  "artifact_sha256": "82c0947e258f28cc8531d6d37fb367f06f2731c9bc06368a54038250c34b8d89",
+  "coverage": {
+    "complete": true,
+    "scanned_bytes": 339743312,
+    "scanned_files": 1,
+    "skipped_count": 0
+  },
+  "cpu": "arm64",
+  "limits_sha256": "ec82ba2edb7afde9923e77c60b020ef5bcb83f5662e4dca78b718d4721f4ffd6",
+  "observations": [
+    {
+      "category": "anti_analysis",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.environment.analysis"
+    },
+    {
+      "category": "fingerprint",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.fingerprint.api"
+    },
+    {
+      "category": "performance",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.performance.api"
+    },
+    {
+      "category": "telemetry",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.telemetry.api"
+    },
+    {
+      "category": "opaque",
+      "files_with_rule": 1,
+      "kind": "heuristic",
+      "rule_id": "heuristic.opaque.encoded-run"
+    },
+    {
+      "category": "unicode",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "marker.unicode.invisible"
+    }
+  ],
+  "os": "darwin",
+  "package": "@anthropic-ai/claude-code-darwin-arm64",
+  "registry_integrity": "sha512-ygAGn2BPSlrr3kACiuPG5P3keIb4MEJaUFVWIdquH2Y+3cTrIwWKCowp1HqBfQi3UUS+q0YCMK0v3LqucM0Q2A==",
+  "release_source_url": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code-darwin-arm64",
+  "released_at": "2026-12-24T03:45:00Z",
+  "report_sha256": "e205fbc7d267d25a233c4c6024df5dacd336fcea66d6de6e9731c604c35bcf37",
+  "ruleset_version": "2026-12-31.1",
+  "scanned_at": "2026-12-31T05:14:23Z",
+  "scanner_version": "0.1.0",
+  "schema_version": 1,
+  "scope": "selected-main-native-binary-only",
+  "source_url": "https://registry.npmjs.org/@anthropic-ai/claude-code-darwin-arm64/-/claude-code-darwin-arm64-2.1.358.tgz",
+  "version": "2.1.358"
+}

@@ -1,0 +1,40 @@
+{
+  "archive_sha256": "237ce4730665925c4d49d870daf3a26605a24fdc60987abc939c47085ab44571",
+  "artifact_id": "codex-linux-x64-main-binary",
+  "artifact_sha256": "046cfe6da4cb02263537141873d63f8a7b457062aabc4a47d99a08c37ccec51b",
+  "coverage": {
+    "complete": true,
+    "scanned_bytes": 317412152,
+    "scanned_files": 1,
+    "skipped_count": 0
+  },
+  "cpu": "x64",
+  "limits_sha256": "ec82ba2edb7afde9923e77c60b020ef5bcb83f5662e4dca78b718d4721f4ffd6",
+  "observations": [
+    {
+      "category": "telemetry",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.telemetry.api"
+    },
+    {
+      "category": "unicode",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "marker.unicode.invisible"
+    }
+  ],
+  "os": "linux",
+  "package": "@openai/codex",
+  "registry_integrity": "sha512-J4NDVus5omTCK+onN+a8KFUcXmP2ddc3FB/FPikrGQfIU5eJyMZ/5gu5bvp49+9pbbvx2YwO6VDMqmT+arcyQg==",
+  "release_source_url": "https://registry.npmjs.org/@openai%2Fcodex",
+  "released_at": "2026-12-23T01:53:52Z",
+  "report_sha256": "77380730b6cbef59fe3827ecf1c2aba5112bc4b4d0146dce33a0a48c2aa0cfc7",
+  "ruleset_version": "2026-12-31.1",
+  "scanned_at": "2026-12-31T05:14:26Z",
+  "scanner_version": "0.1.0",
+  "schema_version": 1,
+  "scope": "selected-main-native-binary-only",
+  "source_url": "https://registry.npmjs.org/@openai/codex/-/codex-0.180.0-linux-x64.tgz",
+  "version": "0.180.0-linux-x64"
+}

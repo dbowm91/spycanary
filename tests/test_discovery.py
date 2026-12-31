@@ -35,6 +35,7 @@ class Tests(unittest.TestCase):
     def test_candidate_fail_closed(self):
         _, m=fixture("1.0.0")
         self.assertEqual(candidate(ROW,m)["version"],"1.0.0")
+        with self.assertRaises(ValueError):candidate(ROW,[])
         for key,value in (("name","other"),("cpu",["arm64"]),("version","../bad")):
             other={**m,key:value}
             with self.assertRaises(ValueError):candidate(ROW,other)

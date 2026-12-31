@@ -1,0 +1,64 @@
+{
+  "archive_sha256": "d6171f94a00222373b9d7ee93b5c052f1d89776c0b549e55e286626a1c430c56",
+  "artifact_id": "claude-code-linux-x64-package-members",
+  "artifact_sha256": "d6171f94a00222373b9d7ee93b5c052f1d89776c0b549e55e286626a1c430c56",
+  "coverage": {
+    "complete": true,
+    "scanned_bytes": 326444282,
+    "scanned_files": 4,
+    "skipped_count": 0
+  },
+  "cpu": "x64",
+  "limits_sha256": "ec82ba2edb7afde9923e77c60b020ef5bcb83f5662e4dca78b718d4721f4ffd6",
+  "observations": [
+    {
+      "category": "anti_analysis",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.environment.analysis"
+    },
+    {
+      "category": "fingerprint",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.fingerprint.api"
+    },
+    {
+      "category": "performance",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.performance.api"
+    },
+    {
+      "category": "telemetry",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "capability.telemetry.api"
+    },
+    {
+      "category": "opaque",
+      "files_with_rule": 1,
+      "kind": "heuristic",
+      "rule_id": "heuristic.opaque.encoded-run"
+    },
+    {
+      "category": "unicode",
+      "files_with_rule": 1,
+      "kind": "static_indicator",
+      "rule_id": "marker.unicode.invisible"
+    }
+  ],
+  "os": "linux",
+  "package": "@anthropic-ai/claude-code-linux-x64",
+  "registry_integrity": "sha512-J15D4dJr5UXTR8/wfz6nZYPaxizPnRlVGAeWnGrAhjxUjOzpt8tLeK41AXpTbH5XkxzvdhqcpxskewfLPh9kwg==",
+  "release_source_url": "https://registry.npmjs.org/@anthropic-ai%2Fclaude-code-linux-x64",
+  "released_at": "2026-12-23T02:56:30Z",
+  "report_sha256": "1a19d6e182a17282301a015708013155b36a15bcfdbe57e2d8b85d80cb6a1248",
+  "ruleset_version": "2026-12-31.1",
+  "scanned_at": "2026-12-31T05:19:10Z",
+  "scanner_version": "0.1.0",
+  "schema_version": 1,
+  "scope": "verified-tgz-all-regular-members",
+  "source_url": "https://registry.npmjs.org/@anthropic-ai/claude-code-linux-x64/-/claude-code-linux-x64-2.1.357.tgz",
+  "version": "2.1.357"
+}
