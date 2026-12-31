@@ -1,0 +1,67 @@
+# Local review operation
+
+The static page is an evidence dashboard. Its review-jobs JSON is a read-only
+projection of explicit maintainer flags. No public request submission, worker
+credentials, or automatic publication endpoint exists.
+
+## Poller
+
+Use Python 3 on Linux or macOS. Use a trusted account and a physical, private
+state directory. The repository and main ref are fixed to
+`dbowm91/spycanary`; the local artifact/profile allowlists are explicit.
+Copy and edit the example allowlist to limit scope. A change to the allowlist
+requires a new local state directory, to avoid ambiguous deduplication.
+
+```sh
+python3 pipeline/review_daemon.py pipeline/review-worker.example.json private-state --once
+```
+
+With no `--once`, the process stays in the foreground and stops on Ctrl-C.
+A successful one-shot prints a JSON summary and exits zero; stale, failed or
+unchecked status exits nonzero. The process uses a five-minute normal interval,
+bounded exponential retry delay up to an hour, and a 180-second snapshot budget
+with per-request socket timeouts. All paths are built from fixed GitHub URLs,
+a 40-character commit hash and validated artifact/version IDs; redirects and
+implicit proxy credentials are disabled. This can require direct outbound HTTPS.
+No authentication is requested. HTTPS and GitHub are the trust boundary;
+the daemon is not independently verifying Git commit signatures.
+
+The read-only snapshot is accepted only after all selected record hashes,
+canonical job identities, queue policy selections and both main-ref observations
+agree. The public policy may be disabled with a fresh empty queue. A flag
+removed from a later valid snapshot is revoked in the local ledger; its
+immutable historical job body is retained. Reflagging the exact same job does
+not duplicate it. A failed fetch cannot silently replace a good snapshot
+or remove flags. Status becomes stale when a refresh is due or fails, including
+if the local wall clock moves backwards.
+
+The summary fields `last_known_flagged` and `revoked` are historical local
+counts, not execution authorization. Both `execution_enabled` and
+`publication` are always false. No local model, registry download or
+subprocess invocation is part of this daemon. An empty queue is expected until
+a maintainer explicitly selects an immutable build in the policy and its
+generated queue is committed. The existing offline fixture worker remains
+separate and synthetic.
+
+## Reviewer interface
+
+The predefined [metadata review skill](../skills/metadata-review/SKILL.md)
+defines a task for a separately configured local harness, not commands
+provided by the queue. In a future execution step, the worker must re-acquire
+the exact official package, verify SHA-256/SHA-512 and reproduce the deterministic
+report before generating the metadata-only packet. It must bind the job,
+locally approved model and prompt/skill revision to a durable execution receipt,
+use bounded single-job concurrency and stale-lease fencing, and retain results
+only after the Rust validator accepts the exact packet/result identity.
+
+Only local operator configuration may select a harness executable, fixed
+arguments or model. Use a dedicated OS sandbox or equivalent containment
+with no repository write key or unnecessary filesystem/shell/network access.
+A locally hosted harness that calls a remote model sends its supplied packet
+outside the machine. The poller does not set up a model or a sandbox.
+
+A private result may be considered for publication only after human review.
+The model cannot add a new deterministic rule result or authorize publication.
+Any future publishing adapter should be separate and credential-isolated.
+No claim of runtime collection, transmission, intent, or absence is derived
+from metadata alone. Do not publish fixture output or raw evidence.
