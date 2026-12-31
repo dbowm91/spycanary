@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import sys
+import subprocess
 import tempfile
 import unittest
 from urllib.parse import quote
@@ -21,7 +22,8 @@ NAME = ARTIFACT + "--" + VERSION + ".json"
 A, B = "a" * 40, "b" * 40
 SETTINGS = {"schema_version": 1, "repository": REPOSITORY,
             "profiles": [PROFILE], "artifact_ids": [ARTIFACT]}
-RECORD = (ROOT / "docs/data/records" / NAME).read_bytes()
+# The fake HTTPS response represents the exact repository blob, not a Windows checkout with CRLF conversion.
+RECORD = subprocess.check_output(["git", "show", "HEAD:docs/data/records/" + NAME], cwd=ROOT)
 RECORD_SHA = hashlib.sha256(RECORD).hexdigest()
 JOB = build_job(json.loads(RECORD), RECORD, PROFILE)
 POLICY = {"schema_version": 1, "enabled": True, "review_profile_id": PROFILE,
