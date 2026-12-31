@@ -17,7 +17,7 @@ sys.path.insert(0,str(ROOT/"pipeline"))
 from public_audit import project,validate_record,write_data
 from discover_npm import canonical
 from review_queue import compile_queue,validate_queue,encode_queue,job_identity
-from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture
+from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture,scanner_output,prepare_verified_members
 from review_daemon import SnapshotLedger
 
 PROFILE="owner-local-review-v1"
@@ -43,6 +43,77 @@ def fixture(root):
     policy={"schema_version":1,"enabled":True,"review_profile_id":PROFILE,"artifact_ids":[ARTIFACT],"records":[{"artifact_id":ARTIFACT,"version":"1.0.0","record_sha256":hashlib.sha256(canonical(row)).hexdigest()}]}
     queue=compile_queue(data,policy)
     return data,policy,queue,archive
+
+
+@unittest.skipUnless(os.name=="posix","POSIX fixture worker")
+class ArchiveCheckpointTests(unittest.TestCase):
+    def test_copy_and_extract_checkpoints_cleanup_and_limits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            archive=root/"source.tgz"
+            payload=b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(8192))
+            with tarfile.open(archive,"w:gz",format=tarfile.USTAR_FORMAT) as t:
+                item=tarfile.TarInfo("package/item");item.size=len(payload)
+                t.addfile(item,io.BytesIO(payload))
+            raw=archive.read_bytes()
+            self.assertGreater(len(raw),65536)
+            job={"archive_sha256":hashlib.sha256(raw).hexdigest(),
+                 "registry_integrity":"sha512-"+base64.b64encode(hashlib.sha512(raw).digest()).decode()}
+            private=root/"private";private.mkdir()
+            copied=private/"release.tgz";member=private/"members/package/item"
+            partial=[]
+            def revoke_copy():
+                if copied.exists() and copied.stat().st_size:
+                    partial.append(copied.stat().st_size)
+                    return False
+                return True
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                prepare_verified_members(job,archive,private,revoke_copy)
+            self.assertTrue(0<partial[0]<len(raw))
+            self.assertEqual(list(private.iterdir()),[])
+            partial.clear()
+            def revoke_extract():
+                if member.exists() and member.stat().st_size:
+                    partial.append(member.stat().st_size)
+                    return False
+                return True
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                prepare_verified_members(job,archive,private,revoke_extract)
+            self.assertTrue(0<partial[0]<len(payload))
+            self.assertEqual(list(private.iterdir()),[])
+            with patch("review_worker.MAX_ARCHIVE",65536):
+                with self.assertRaisesRegex(ValueError,"archive byte limit"):
+                    prepare_verified_members(job,archive,private,lambda:True)
+            self.assertEqual(list(private.iterdir()),[])
+            with patch("audit_allowlist.MAX_TOTAL",65536):
+                with self.assertRaisesRegex(ValueError,"decompressed tar payload limit"):
+                    prepare_verified_members(job,archive,private,lambda:True)
+            self.assertEqual(list(private.iterdir()),[])
+            with self.assertRaisesRegex(ValueError,"integrity mismatch"):
+                prepare_verified_members({**job,"archive_sha256":"0"*64},archive,private)
+            self.assertEqual(list(private.iterdir()),[])
+            result,tree=prepare_verified_members(job,archive,private,lambda:True)
+            self.assertEqual(result.read_bytes(),raw)
+            self.assertEqual((tree/"package/item").read_bytes(),payload)
+
+    def test_existing_destinations_are_not_removed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            archive=root/"source";archive.write_bytes(b"source")
+            private=root/"private";private.mkdir()
+            copied=private/"release.tgz";copied.write_bytes(b"existing")
+            with self.assertRaises(FileExistsError):
+                prepare_verified_members({},archive,private)
+            self.assertEqual(copied.read_bytes(),b"existing")
+            copied.unlink()
+            members=private/"members";members.mkdir()
+            existing=members/"existing";existing.write_bytes(b"preserve")
+            job={"archive_sha256":hashlib.sha256(b"source").hexdigest(),
+                 "registry_integrity":"sha512-"+base64.b64encode(hashlib.sha512(b"source").digest()).decode()}
+            with self.assertRaises(FileExistsError):
+                prepare_verified_members(job,archive,private)
+            self.assertFalse(copied.exists())
+            self.assertEqual(existing.read_bytes(),b"preserve")
 
 
 @unittest.skipUnless(os.name=="posix","POSIX fixture worker")
@@ -236,6 +307,111 @@ class Tests(unittest.TestCase):
                 bounded_process([script,"-I","-S","-c",child],b"{}",self.root,
                                 timeout=10,checkpoint=refresh)
             self.assertEqual(len(calls),4)
+            self.assertFalse(snapshot.heartbeat_fixture(lease,110))
+            self.assertIsNone(snapshot.fixture_receipt(lease["execution_id"]))
+        finally:
+            snapshot.close()
+
+    def test_scanner_output_bounds_and_revokes_during_execution(self):
+        script=Path(sys.executable).resolve()
+        noisy="import sys,time;sys.stdout.write('x'*65536);sys.stdout.flush();time.sleep(20)"
+        start=time.monotonic()
+        with self.assertRaisesRegex(ValueError,"output limit"):
+            scanner_output(script,["-I","-S","-c",noisy],self.root/"noisy.json",64,10)
+        self.assertLess(time.monotonic()-start,5)
+        self.assertEqual((self.root/"noisy.json").stat().st_size,0)
+        calls=[]
+        def keep():
+            calls.append(time.monotonic())
+            return len(calls)<4
+        slow="import os,time;os.close(1);time.sleep(20)"
+        start=time.monotonic()
+        with self.assertRaisesRegex(ValueError,"reservation revoked"):
+            scanner_output(script,["-I","-S","-c",slow],self.root/"slow.json",64,10,keep)
+        self.assertLess(time.monotonic()-start,5)
+        self.assertEqual((self.root/"slow.json").stat().st_size,0)
+
+    def test_group_signal_exit_race_reaps_child_and_preserves_revocation(self):
+        script=Path(sys.executable).resolve()
+        spawn=subprocess.Popen
+        children=[];calls=[]
+        def launch(*args,**kwargs):
+            child=spawn(*args,**kwargs)
+            children.append(child)
+            return child
+        def keep():
+            calls.append(True)
+            return len(calls)<2
+        def denied_after_exit(pid,sig):
+            self.assertEqual(pid,children[0].pid)
+            children[0].wait(timeout=2)
+            raise PermissionError("simulated exited group")
+        path=self.root/"exit-race.json"
+        with patch("review_worker.subprocess.Popen",side_effect=launch),patch("review_worker.os.killpg",side_effect=denied_after_exit):
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                scanner_output(script,["-I","-S","-c","print('fixture')"],path,64,10,keep)
+        self.assertIsNotNone(children[0].returncode)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertEqual(path.stat().st_size,0)
+
+    def test_group_signal_live_refusal_reaps_owned_child_and_fails_closed(self):
+        script=Path(sys.executable).resolve()
+        spawn=subprocess.Popen
+        children=[];calls=[]
+        def launch(*args,**kwargs):
+            child=spawn(*args,**kwargs)
+            children.append(child)
+            return child
+        def keep():
+            calls.append(True)
+            return len(calls)<2
+        path=self.root/"group-refused.json"
+        started=time.monotonic()
+        with patch("review_worker.subprocess.Popen",side_effect=launch),patch("review_worker.os.killpg",side_effect=PermissionError("simulated live group refusal")):
+            with self.assertRaisesRegex(RuntimeError,"process-group cleanup refused"):
+                scanner_output(script,["-I","-S","-c","import time;time.sleep(20)"],path,64,10,keep)
+        self.assertLess(time.monotonic()-started,5)
+        self.assertIsNotNone(children[0].returncode)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertEqual(path.stat().st_size,0)
+
+    def test_real_scanner_checkpoint_preserves_bytes_and_fences_revocation(self):
+        job=self.jobs[0]
+        first=self.root/"first";first.mkdir()
+        second=self.root/"second";second.mkdir()
+        prepared,receipt=prepare_fixture(job,self.archive,SCANNER,first)
+        calls=[]
+        def keep():
+            calls.append(True)
+            return True
+        archive_calls=[]
+        def keep_archive():
+            self.assertEqual(calls,[])
+            archive_calls.append(True)
+            return True
+        checked,validated=prepare_fixture(job,self.archive,SCANNER,second,
+                                          scanner_checkpoint=keep,archive_checkpoint=keep_archive)
+        self.assertGreaterEqual(len(archive_calls),2)
+        self.assertGreaterEqual(len(calls),8)
+        self.assertEqual(validated,receipt)
+        for name in ("packet.json","result.json","validation.json"):
+            self.assertEqual((checked/name).read_bytes(),(prepared/name).read_bytes())
+        self.assertEqual((second/"report.json").read_bytes(),(first/"report.json").read_bytes())
+        snapshot=SnapshotLedger(self.root/"scanner-snapshot",SETTINGS)
+        try:
+            snapshot.reconcile("a"*40,[job],100)
+            lease=snapshot.claim_fixture(job["job_id"],"fixture-model-v1","1"*64,"2"*64,101)
+            calls.clear()
+            def revoke():
+                now=102+len(calls)
+                calls.append(now)
+                if len(calls)==2:
+                    snapshot.reconcile("b"*40,[],now)
+                return snapshot.heartbeat_fixture(lease,now)
+            third=self.root/"third";third.mkdir()
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                prepare_fixture(job,self.archive,SCANNER,third,scanner_checkpoint=revoke)
+            self.assertEqual((third/"report.json").stat().st_size,0)
             self.assertFalse(snapshot.heartbeat_fixture(lease,110))
             self.assertIsNone(snapshot.fixture_receipt(lease["execution_id"]))
         finally:

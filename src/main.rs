@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod components;
 mod review;
 
 use aho_corasick::AhoCorasick;
@@ -607,6 +608,7 @@ fn run() -> Result<(), String> {
             }
             print_json(&scan(&path,p,l)?)
         }
+        Some("components") => components::run(args),
         Some("review") => review::run(args),
         Some("diff")=>{
             let old=PathBuf::from(args.next().ok_or("missing old report")?);
@@ -614,7 +616,7 @@ fn run() -> Result<(), String> {
             if args.next().is_some() { return Err("unexpected diff argument".into()); }
             print_json(&diff(&load_report(&old)?,&load_report(&new)?))
         }
-        _=>Err("usage: spycanary scan PATH [--artifact-id ID --version VERSION --source-url HTTPS_URL --archive-sha256 HEX] | diff OLD NEW | review export ARCHIVE REPORT RECEIPT | review validate PACKET RESULT".into())
+        _=>Err("usage: spycanary scan PATH [--artifact-id ID --version VERSION --source-url HTTPS_URL --archive-sha256 HEX] | components FILE [--max-file-bytes N] | diff OLD NEW | review export ARCHIVE REPORT RECEIPT | review validate PACKET RESULT".into())
     }
 }
 fn main() {

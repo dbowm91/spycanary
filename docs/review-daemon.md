@@ -92,8 +92,11 @@ is durable and no repeat occurs.
 
 The bounded POSIX child transport also accepts an internal, nonblocking
 ownership checkpoint. It runs before spawn, during pipe I/O, while waiting
-for exit after EOF, and before accepting output. Revocation terminates and
-reaps the child's process group. This is the transport prerequisite for a
+for exit after EOF, and before accepting output. Revocation attempts to terminate the child's process group and reaps the
+owned child. If the group signal is refused after the child has exited, the
+original revocation is preserved. A refusal while the child is still live
+fails closed and attempts direct child termination; no output is accepted.
+This is not a containment guarantee for arbitrary descendant processes. This is the transport prerequisite for a
 future independent snapshot-refresh supervisor; the current fixture completion
 method still does not refresh snapshots or renew leases while scanning. No
 new executable selection, network polling or execution CLI is introduced.
@@ -108,3 +111,18 @@ the lease; a stalled network thread retains its slot until it exits, preventing
 additional fetch threads. This does not yet connect archive preparation,
 scanner/export/validation or model execution to that seam. No CLI enables it
 and no result is accepted on its behalf.
+
+The scanner, export and validation subprocesses now use the same bounded
+child transport, with their existing restricted environment and no stdin.
+Output is capped while reading the pipe rather than after a file has grown;
+only successful, checkpoint-approved output is written to the private file.
+The internal fixture preparation accepts a scanner checkpoint also applied
+to the fixed synthetic response. Archive processing accepts a separate checkpoint as described below; the full supervisor
+remains a separate integration step. The poll-only CLI remains unchanged.
+
+The archive-copy and USTAR extraction phases also accept an internal owner
+checkpoint. They check before copying or reading each bounded chunk and at
+completion, retain the exact archive digest and extraction limits, and remove
+only the outputs they created on failure or revocation. A partially prepared
+archive is not handed to the scanner. The supervisor can supply the checkpoint
+when integrating these phases; the existing fixture CLI does not yet do so.
