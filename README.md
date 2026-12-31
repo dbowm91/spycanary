@@ -127,8 +127,8 @@ publish annotations or change the scheduled public audit.
 
 A separate local queue protocol can associate a review request with an
 immutable public full-package observation. The checked-in policy example
-is **disabled**; no public queue endpoint, background daemon, model, API key,
-repo token or review publication is enabled by this foundation.
+is **disabled**. The static review-jobs manifest is empty by default; no
+background daemon, model, API key, repo token or review publication is enabled.
 
 ```sh
 python3 pipeline/review_queue.py docs/data pipeline/review-policy.example.json

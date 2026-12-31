@@ -64,11 +64,13 @@ def compile_queue(records_dir, policy):
     records, _ = load_data(records_dir)
     known = {row["artifact_id"] for row, _ in records.values() if row["scope"] == "verified-tgz-all-regular-members"}
     require(set(ids).issubset(known), "policy includes unknown full-package artifact")
-    if not policy["enabled"]:
-        return encode_queue([])
-    return encode_queue([build_job(row, raw, policy["review_profile_id"])
-                         for row, raw in records.values() if row["artifact_id"] in ids
-                         and row["coverage"]["complete"] and row["scope"] == "verified-tgz-all-regular-members"])
+    jobs = ([build_job(row, raw, policy["review_profile_id"])
+             for row, raw in records.values() if row["artifact_id"] in ids
+             and row["coverage"]["complete"] and row["scope"] == "verified-tgz-all-regular-members"]
+            if policy["enabled"] else [])
+    result=encode_queue(jobs)
+    validate_queue(result,records_dir,{policy["review_profile_id"]},set(ids))
+    return result
 
 
 def validate_queue(raw, records_dir, profiles, artifacts=None):
