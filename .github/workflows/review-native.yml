@@ -6,8 +6,10 @@ on:
       - 'src/**'
       - 'tests/review*'
       - 'tests/test_review_worker.py'
+      - 'tests/test_review_daemon.py'
       - 'pipeline/review_queue.py'
       - 'pipeline/review_worker.py'
+      - 'pipeline/review_daemon.py'
       - 'pipeline/review-*.json'
       - '.github/workflows/review-native.yml'
   push:
@@ -17,8 +19,10 @@ on:
       - 'src/**'
       - 'tests/review*'
       - 'tests/test_review_worker.py'
+      - 'tests/test_review_daemon.py'
       - 'pipeline/review_queue.py'
       - 'pipeline/review_worker.py'
+      - 'pipeline/review_daemon.py'
       - 'pipeline/review-*.json'
       - '.github/workflows/review-native.yml'
 permissions:
@@ -43,6 +47,8 @@ jobs:
         run: cargo +1.89.0 test --locked
       - name: Clippy
         run: cargo +1.89.0 clippy --locked --all-targets -- -D warnings
+      - name: Poll-only snapshot daemon
+        run: python -m unittest discover -s tests -p 'test_review_daemon.py' -v
       - name: Local synthetic review worker
         if: matrix.os != 'windows-2022'
         run: |
