@@ -1,4 +1,5 @@
 import json
+import hashlib
 from pathlib import Path
 import sys
 import unittest
@@ -28,26 +29,29 @@ class Tests(unittest.TestCase):
         self.assertFalse(policy["enabled"])
         self.assertEqual(compile_queue(DATA,policy),encode_queue([]))
 
-    def test_enabled_allowlist_exact_record_binding(self):
+    def test_enabled_single_reviewed_record_excludes_adjacent_release(self):
         policy=json.loads(EXAMPLE.read_text())
-        artifact=policy["artifact_ids"][0]
-        policy={**policy,"enabled":True,"artifact_ids":[artifact]}
+        artifact="claude-code-linux-x64-package-members"
+        records,_=load_data(DATA)
+        row,raw_record=records[artifact+"--2.1.358.json"]
+        self.assertIn(artifact+"--2.1.357.json",records)
+        selection={"artifact_id":artifact,"version":row["version"],"record_sha256":hashlib.sha256(raw_record).hexdigest()}
+        policy={**policy,"enabled":True,"artifact_ids":[artifact],"records":[selection]}
         raw=compile_queue(DATA,policy)
         self.assertEqual(raw,compile_queue(DATA,policy))
         jobs=validate_queue(raw,DATA,{policy["review_profile_id"]},{artifact})
-        records,_=load_data(DATA)
-        matching=[r for r,_ in records.values() if r["artifact_id"]==artifact and
-                  r["scope"]=="verified-tgz-all-regular-members" and r["coverage"]["complete"]]
-        self.assertEqual({j["version"] for j in jobs},{r["version"] for r in matching})
-        self.assertTrue(jobs)
-        for job in jobs:
-            self.assertEqual(job["artifact_id"],artifact)
-            record=records[artifact+"--"+job["version"]+".json"][0]
-            self.assertEqual(job["requested_at"],record["scanned_at"])
+        self.assertEqual(len(jobs),1)
+        self.assertEqual(jobs[0]["version"],"2.1.358")
+        self.assertEqual(jobs[0]["requested_at"],row["scanned_at"])
+        self.assertEqual(compile_queue(DATA,{**policy,"enabled":False}),encode_queue([]))
         changed={**jobs[0],"record_sha256":"0"*64}
         changed["job_id"]=job_identity({k:v for k,v in changed.items() if k!="job_id"})
         with self.assertRaises(ValueError):validate_queue(encode_queue([changed]),DATA,{policy["review_profile_id"]},{artifact})
-        with self.assertRaises(ValueError):compile_queue(DATA,{**policy,"artifact_ids":["unreviewed-package"]})
+        for invalid in ({**selection,"record_sha256":"0"*64},{**selection,"version":"99.0.0"}):
+            with self.assertRaises(ValueError):compile_queue(DATA,{**policy,"records":[invalid]})
+        with self.assertRaises(ValueError):compile_queue(DATA,{**policy,"records":[selection,selection]})
+        with self.assertRaises(ValueError):compile_queue(DATA,{**policy,"records":[]})
+        with self.assertRaises(ValueError):compile_queue(DATA,{**policy,"artifact_ids":["codex-linux-x64-package-members"]})
 
 
 if __name__=="__main__":unittest.main()

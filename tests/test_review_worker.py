@@ -38,7 +38,7 @@ def fixture(root):
     manifest={"report":report.name,"report_sha256":hashlib.sha256(result).hexdigest(),"artifact_id":ARTIFACT,"version":"1.0.0","scanned_at":"2026-12-31T00:00:00Z","source_url":URL,"archive_sha256":digest,"scope":"verified-tgz-all-regular-members"}
     row=project(report,manifest,"@example/fixture","linux","x64","sha512-"+base64.b64encode(hashlib.sha512(raw).digest()).decode())
     data=root/"data";write_data(data,{validate_record(row):(row,canonical(row))},{})
-    policy={"schema_version":1,"enabled":True,"review_profile_id":PROFILE,"artifact_ids":[ARTIFACT]}
+    policy={"schema_version":1,"enabled":True,"review_profile_id":PROFILE,"artifact_ids":[ARTIFACT],"records":[{"artifact_id":ARTIFACT,"version":"1.0.0","record_sha256":hashlib.sha256(canonical(row)).hexdigest()}]}
     queue=compile_queue(data,policy)
     return data,policy,queue,archive
 

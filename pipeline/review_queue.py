@@ -5,9 +5,9 @@ import hashlib
 import json
 from pathlib import Path
 
-from discover_npm import canonical
+from discover_npm import canonical, VERSION
 from public_audit import load_data, validate_record
-from build import require, token
+from build import require, token, sha
 
 POLICY_ID = "metadata-only-v1"
 JOB_FIELDS = ("artifact_id", "version", "package", "os", "cpu", "source_url",
@@ -54,20 +54,37 @@ def encode_queue(jobs):
 
 
 def compile_queue(records_dir, policy):
-    exact_fields(policy, ("schema_version", "enabled", "review_profile_id", "artifact_ids"))
+    exact_fields(policy, ("schema_version", "enabled", "review_profile_id", "artifact_ids", "records"))
     require(policy["schema_version"] == 1 and type(policy["enabled"]) is bool, "invalid queue policy")
     token(policy["review_profile_id"])
     ids = policy["artifact_ids"]
-    require(isinstance(ids, list) and len(ids) <= 20 and len(set(ids)) == len(ids), "invalid queue artifact allowlist")
+    require(isinstance(ids, list) and len(ids) <= 20 and all(isinstance(x,str) for x in ids)
+            and len(set(ids)) == len(ids), "invalid queue artifact allowlist")
     for artifact in ids:
         token(artifact)
     records, _ = load_data(records_dir)
     known = {row["artifact_id"] for row, _ in records.values() if row["scope"] == "verified-tgz-all-regular-members"}
     require(set(ids).issubset(known), "policy includes unknown full-package artifact")
-    jobs = ([build_job(row, raw, policy["review_profile_id"])
-             for row, raw in records.values() if row["artifact_id"] in ids
-             and row["coverage"]["complete"] and row["scope"] == "verified-tgz-all-regular-members"]
-            if policy["enabled"] else [])
+    selected = policy["records"]
+    require(isinstance(selected,list) and len(selected)<=MAX_JOBS, "invalid reviewed record selection")
+    require(not policy["enabled"] or bool(selected), "enabled review policy must select exact records")
+    chosen = set()
+    jobs = []
+    for selection in selected:
+        exact_fields(selection, ("artifact_id","version","record_sha256"))
+        artifact = token(selection["artifact_id"])
+        version = selection["version"]
+        require(artifact in ids and isinstance(version,str) and VERSION.fullmatch(version)
+                and len(version)<=96, "review selection outside artifact allowlist or invalid version")
+        digest = sha(selection["record_sha256"])
+        name = artifact+"--"+version+".json"
+        require(name not in chosen and name in records, "duplicate or missing selected record")
+        chosen.add(name)
+        row, raw = records[name]
+        require(hashlib.sha256(raw).hexdigest()==digest, "selected record SHA256 mismatch")
+        job=build_job(row,raw,policy["review_profile_id"])
+        if policy["enabled"]:
+            jobs.append(job)
     result=encode_queue(jobs)
     validate_queue(result,records_dir,{policy["review_profile_id"]},set(ids))
     return result

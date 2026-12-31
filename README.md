@@ -135,7 +135,8 @@ python3 pipeline/review_queue.py docs/data pipeline/review-policy.example.json
 ```
 
 For a private local rehearsal, copy the policy example, explicitly enable it
-and choose the approved artifact IDs/profile. Generate a queue, inspect it,
+and choose the approved artifact IDs/profile and **individual records**
+(artifact ID, exact version, SHA-256 of normalized record JSON). Generate a queue, inspect it,
 and use `--only-job JOB_ID` to select one exact existing observation. The
 fixture worker accepts exactly one job and its matching verified local archive:
 
