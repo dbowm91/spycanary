@@ -177,3 +177,9 @@ job; default branch Pages builds are not triggered by commits made using
 The owner can manually force a deployment after changing the source or after
 a failed deploy; ordinary repeated same-day unchanged checks do not redeploy; the first check of a new UTC day refreshes the monitoring status and its dashboard. The
 existing website remains available while switching publication methods.
+
+The offline `spycanary review export` and `review validate` commands documented
+in the README are a separate local workflow. They do not change immutable
+public observations, call a model in CI, or publish a model verdict. Public
+review annotations, if enabled later, require a separate human-reviewed
+projection and must never include private evidence packets or rationales.

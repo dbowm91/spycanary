@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+mod review;
+
 use aho_corasick::AhoCorasick;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -258,6 +260,30 @@ fn findings(bytes: &[u8], matcher: &AhoCorasick, max: usize, h: u32, format: &st
     result.into_values().collect()
 }
 
+fn analyze_entry(relative: &str, bytes: &[u8], matcher: &AhoCorasick, max: usize) -> Entry {
+    let format = format_of(bytes, relative);
+    let h = entropy(bytes);
+    let mut findings = findings(bytes, matcher, max, h, format);
+    let sha256 = digest(bytes);
+    if sha256 == "141b6234bb2e3268fba32ae5892e7c3b7ad53dddcb2d2e624c09720002818429" {
+        findings.push(Finding {
+            rule_id: "case.umber-finch.payload-sha256".into(),
+            category: "case_indicator".into(), kind: "static_indicator".into(),
+            evidence: vec![Evidence {offset:0,length:bytes.len(),marker_id:"objective_see_payload_sha256".into()}],
+            detail: "Exact whole-file SHA256 of payload reported by Objective-See; static identity only.".into()
+        });
+        findings.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
+    }
+    Entry {
+        path: relative.into(),
+        size: bytes.len() as u64,
+        sha256,
+        format: format.into(),
+        entropy_millibits: h,
+        findings,
+    }
+}
+
 struct Scanner {
     limits: Limits,
     files: Vec<Entry>,
@@ -362,36 +388,16 @@ impl Scanner {
                 return;
             }
             self.bytes += bytes.len() as u64;
-            let format = format_of(&bytes, relative);
-            if format == "archive" {
-                self.skip(relative, "archive_not_expanded");
-            }
-            let h = entropy(&bytes);
-            let mut findings = findings(
+            let entry = analyze_entry(
+                relative,
                 &bytes,
                 &self.matcher,
                 self.limits.max_evidence_per_rule,
-                h,
-                format,
             );
-            let sha256 = digest(&bytes);
-            if sha256 == "141b6234bb2e3268fba32ae5892e7c3b7ad53dddcb2d2e624c09720002818429" {
-                findings.push(Finding {
-                    rule_id: "case.umber-finch.payload-sha256".into(),
-                    category: "case_indicator".into(), kind: "static_indicator".into(),
-                    evidence: vec![Evidence {offset:0,length:bytes.len(),marker_id:"objective_see_payload_sha256".into()}],
-                    detail: "Exact whole-file SHA256 of payload reported by Objective-See; static identity only.".into()
-                });
-                findings.sort_by(|a, b| a.rule_id.cmp(&b.rule_id));
+            if entry.format == "archive" {
+                self.skip(relative, "archive_not_expanded");
             }
-            self.files.push(Entry {
-                path: relative.into(),
-                size: bytes.len() as u64,
-                sha256,
-                format: format.into(),
-                entropy_millibits: h,
-                findings,
-            });
+            self.files.push(entry);
         } else {
             self.skip(relative, "special_file");
         }
@@ -601,13 +607,14 @@ fn run() -> Result<(), String> {
             }
             print_json(&scan(&path,p,l)?)
         }
+        Some("review") => review::run(args),
         Some("diff")=>{
             let old=PathBuf::from(args.next().ok_or("missing old report")?);
             let new=PathBuf::from(args.next().ok_or("missing new report")?);
             if args.next().is_some() { return Err("unexpected diff argument".into()); }
             print_json(&diff(&load_report(&old)?,&load_report(&new)?))
         }
-        _=>Err("usage: spycanary scan PATH [--artifact-id ID --version VERSION --source-url HTTPS_URL --archive-sha256 HEX] | diff OLD NEW".into())
+        _=>Err("usage: spycanary scan PATH [--artifact-id ID --version VERSION --source-url HTTPS_URL --archive-sha256 HEX] | diff OLD NEW | review export ARCHIVE REPORT RECEIPT | review validate PACKET RESULT".into())
     }
 }
 fn main() {
