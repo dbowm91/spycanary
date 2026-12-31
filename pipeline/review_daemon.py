@@ -10,6 +10,7 @@ import sqlite3
 import stat
 import sys
 import time
+import uuid
 try:
     import fcntl
 except ImportError:
@@ -32,6 +33,10 @@ COMMIT = re.compile(r"[0-9a-f]{40}\Z")
 POLL_SECONDS = 300
 MAX_POLICY_BYTES = 64 * 1024
 SNAPSHOT_SECONDS = 180
+LEASE_SECONDS = 90
+MAX_RUN_SECONDS = 3600
+MAX_ATTEMPTS = 2
+MAX_EXECUTIONS = 5000
 
 
 def commit_sha(value):
@@ -177,6 +182,11 @@ class SnapshotLedger:
             id TEXT PRIMARY KEY, body BLOB NOT NULL, active INTEGER NOT NULL CHECK(active IN (0, 1))
           );
           CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+          CREATE TABLE IF NOT EXISTS execution_leases (
+            id TEXT PRIMARY KEY, job_id TEXT NOT NULL, contract BLOB NOT NULL,
+            attempts INTEGER NOT NULL, next_at INTEGER NOT NULL,
+            nonce TEXT, lease_until INTEGER, deadline INTEGER, observed_at INTEGER
+          );
         """)
         self.connection.execute("BEGIN IMMEDIATE")
         try:
@@ -209,6 +219,7 @@ class SnapshotLedger:
         db = self.connection
         db.execute("BEGIN IMMEDIATE")
         try:
+            self.expire_leases(now)
             total = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
             db.execute("UPDATE jobs SET active=0 WHERE active=1")
             for job in jobs:
@@ -222,6 +233,9 @@ class SnapshotLedger:
                     require(total < MAX_LEDGER_JOBS, "local snapshot history limit")
                     db.execute("INSERT INTO jobs VALUES (?,?,1)", (jid, raw))
                     total += 1
+            db.execute("""UPDATE execution_leases SET nonce=NULL, lease_until=NULL, deadline=NULL,
+                       observed_at=NULL, next_at=? WHERE nonce IS NOT NULL AND job_id NOT IN
+                       (SELECT id FROM jobs WHERE active=1)""", (now + 60,))
             self.set_meta("commit", commit)
             self.set_meta("status", "fresh")
             self.set_meta("checked_at", now)
@@ -236,12 +250,103 @@ class SnapshotLedger:
         db = self.connection
         db.execute("BEGIN IMMEDIATE")
         try:
+            self.expire_leases(now, force=True)
             failures = min(8, int(self.meta("failures", "0")) + 1)
             self.set_meta("status", "stale_error")
             self.set_meta("checked_at", now)
             self.set_meta("failures", failures)
             self.set_meta("next_poll", now + min(3600, 60 * 2**(failures - 1)))
             db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def snapshot_fresh(self, now):
+        checked = int(self.meta("checked_at", "-1"))
+        return self.meta("status") == "fresh" and checked <= now < checked + POLL_SECONDS
+
+    def expire_leases(self, now, force=False):
+        # Called only inside a write transaction, before replacing snapshot metadata.
+        self.connection.execute("""UPDATE execution_leases SET nonce=NULL, lease_until=NULL,
+            deadline=NULL, observed_at=NULL, next_at=?
+            WHERE nonce IS NOT NULL AND (? OR lease_until<=? OR deadline<=? OR observed_at>?)""",
+            (now + 60, force or not self.snapshot_fresh(now), now, now, now))
+
+    @staticmethod
+    def execution_contract(job_id, model, prompt_sha256, skill_sha256):
+        # All three revision selectors come from the local operator, not the queue.
+        return {"job_id": sha(job_id), "model": token(model),
+                "prompt_sha256": sha(prompt_sha256), "skill_sha256": sha(skill_sha256)}
+
+    def claim_fixture(self, job_id, model, prompt_sha256, skill_sha256, now):
+        """Reserve one synthetic execution identity; this does not launch a process."""
+        contract = self.execution_contract(job_id, model, prompt_sha256, skill_sha256)
+        raw = canonical(contract)
+        execution_id = hashlib.sha256(b"spycanary-local-execution-v1\0" + raw).hexdigest()
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            self.expire_leases(now)
+            job = db.execute("SELECT body FROM jobs WHERE id=? AND active=1", (job_id,)).fetchone()
+            if not self.snapshot_fresh(now) or not job or db.execute(
+                    "SELECT 1 FROM execution_leases WHERE nonce IS NOT NULL").fetchone():
+                db.execute("COMMIT")
+                return None
+            prior = db.execute("SELECT contract,attempts,next_at FROM execution_leases WHERE id=?",
+                               (execution_id,)).fetchone()
+            if prior:
+                require(prior[0] == raw, "immutable execution contract conflict")
+                if prior[1] >= MAX_ATTEMPTS or prior[2] > now:
+                    db.execute("COMMIT")
+                    return None
+                attempt = prior[1] + 1
+            else:
+                require(db.execute("SELECT COUNT(*) FROM execution_leases").fetchone()[0]
+                        < MAX_EXECUTIONS, "execution ledger limit")
+                db.execute("INSERT INTO execution_leases VALUES(?,?,?,?,?,?,?,?,?)",
+                           (execution_id, job_id, raw, 0, 0, None, None, None, None))
+                attempt = 1
+            nonce = uuid.uuid4().hex
+            db.execute("""UPDATE execution_leases SET attempts=?,nonce=?,lease_until=?,
+                       deadline=?,observed_at=? WHERE id=?""",
+                       (attempt, nonce, now + LEASE_SECONDS, now + MAX_RUN_SECONDS, now, execution_id))
+            db.execute("COMMIT")
+            return {"execution_id": execution_id, "nonce": nonce, "contract": contract,
+                    "job": json.loads(job[0]), "attempt": attempt}
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def heartbeat_fixture(self, lease, now):
+        """A stale, timed-out or revoked lease cannot be renewed."""
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            self.expire_leases(now)
+            cursor = db.execute("""UPDATE execution_leases
+                SET observed_at=?,lease_until=MIN(deadline,?)
+                WHERE id=? AND nonce=? AND contract=? AND job_id IN
+                (SELECT id FROM jobs WHERE active=1)""",
+                (now, now + LEASE_SECONDS, lease["execution_id"], lease["nonce"],
+                 canonical(lease["contract"])))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def abandon_fixture(self, lease, now):
+        """Release a still-current reservation with bounded retry; no result is accepted."""
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            self.expire_leases(now)
+            cursor = db.execute("""UPDATE execution_leases
+                SET nonce=NULL,lease_until=NULL,deadline=NULL,observed_at=NULL,next_at=?
+                WHERE id=? AND nonce=? AND contract=?""",
+                (now + 60, lease["execution_id"], lease["nonce"], canonical(lease["contract"])))
+            db.execute("COMMIT")
+            return cursor.rowcount == 1
         except BaseException:
             db.execute("ROLLBACK")
             raise

@@ -65,3 +65,19 @@ The model cannot add a new deterministic rule result or authorize publication.
 Any future publishing adapter should be separate and credential-isolated.
 No claim of runtime collection, transmission, intent, or absence is derived
 from metadata alone. Do not publish fixture output or raw evidence.
+
+## Fixture execution reservations
+
+The local snapshot database also stores internal synthetic-test execution
+reservations. The identity binds the immutable queue job to a local model
+identifier and exact prompt and skill SHA-256 revisions. One reservation may
+exist at a time, with a 90-second renewable lease, a one-hour absolute deadline,
+a two-attempt limit, and a 60-second retry delay. No CLI command starts these
+reservations. They are a tested prerequisite for the future fixture runner,
+not a model adapter or result acceptance interface.
+
+A failed or expired snapshot, removed job, expired lease or backwards clock
+invalidates its nonce; subsequent reflagging never restores a revoked nonce.
+The poller and reservations share the same SQLite transaction boundary. This
+does not yet authorize a validated result to be retained: actual packet
+validation, fixture orchestration and final receipt acceptance remain separate.
