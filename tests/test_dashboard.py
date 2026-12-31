@@ -55,6 +55,23 @@ class Tests(unittest.TestCase):
                 f.writestr('../forbidden','no')
             with self.assertRaises(ValueError): extract_zip(z,base/'out')
             self.assertFalse((base/'forbidden').exists())
+    def test_published_snapshot_matches_renderer_and_filters(self):
+        from public_audit import render_public
+        with tempfile.TemporaryDirectory() as tmp:
+            output=Path(tmp)/'site'
+            render_public(ROOT/'docs/data',output)
+            for name in ('index.html','style.css','filter.js'):
+                self.assertEqual((output/name).read_bytes(),(ROOT/'docs'/name).read_bytes())
+            page=(output/'index.html').read_text()
+            self.assertIn('id="kind"',page)
+            self.assertIn('id="reset"',page)
+            self.assertIn('data-kind="static_indicator"',page)
+            self.assertIn('data-kind="heuristic"',page)
+            self.assertIn('Runtime behavior is untested',page)
+            self.assertIn("connect-src 'none'",page)
+            self.assertIn('Release monitoring',page)
+            self.assertIn('Scopes may overlap',page)
+
     def test_extract_regular(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp)
