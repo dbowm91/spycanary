@@ -39,6 +39,10 @@ Compare only equivalent artifact variants and ruleset/limits. `diff` emits path 
 
 Licensed under Apache-2.0. See [LICENSE](LICENSE).
 
+## Private component discovery
+
+Use `spycanary components FILE` for a separate, offline inventory of structurally plausible executable headers and high-entropy windows, including candidates embedded inside a larger file. See [component discovery](docs/components.md) for evidence boundaries, limits and examples. It does not change the public audit or establish a spyware verdict.
+
 ## Static dashboard
 
 Generate a local dashboard from a reviewed manifest using Python 3:
