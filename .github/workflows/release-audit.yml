@@ -1,0 +1,119 @@
+name: Static release audit
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.*'
+      - 'pipeline/**'
+      - 'dashboard/**'
+      - 'docs/data/**'
+      - 'tests/**'
+      - '.github/workflows/release-audit.yml'
+  workflow_dispatch:
+    inputs:
+      force_deploy:
+        description: Deploy the validated current snapshot even without a record change
+        type: boolean
+        default: false
+  schedule:
+    - cron: '17 7 * * *'
+permissions:
+  contents: read
+concurrency:
+  group: spycanary-release-audit-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: false
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Install and test pinned Rust
+        run: |
+          rustup toolchain install 1.89.0 --profile minimal --component rustfmt --component clippy
+          cargo +1.89.0 fmt --check
+          cargo +1.89.0 test --locked
+          cargo +1.89.0 clippy --locked --all-targets -- -D warnings
+          cargo +1.89.0 build --release --locked
+          python3 -m unittest discover -s tests -p 'test_*.py' -v
+      - name: Audit exact official native releases
+        run: |
+          python3 pipeline/public_audit.py audit docs/data "${RUNNER_TEMP}/public-audit" pipeline/public-variants.json target/release/spycanary
+          python3 pipeline/public_audit.py verify-extension docs/data "${RUNNER_TEMP}/public-audit" pipeline/public-variants.json
+          python3 pipeline/public_audit.py render "${RUNNER_TEMP}/public-audit" "${RUNNER_TEMP}/preview"
+      - name: Retain only normalized public record candidates
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: public-audit
+          path: ${{ runner.temp }}/public-audit/
+          if-no-files-found: error
+          retention-days: 3
+  update:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    needs: audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    outputs:
+      deploy: ${{ steps.publish.outputs.deploy }}
+      head: ${{ steps.publish.outputs.head }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: public-audit
+          path: ${{ runner.temp }}/public-audit
+      - name: Validate immutable extension and regenerate from normalized records
+        run: |
+          python3 pipeline/public_audit.py verify-extension docs/data "${RUNNER_TEMP}/public-audit" pipeline/public-variants.json
+          python3 pipeline/public_audit.py render "${RUNNER_TEMP}/public-audit" "${RUNNER_TEMP}/site"
+          cp -a "${RUNNER_TEMP}/public-audit/." docs/data/
+          cp "${RUNNER_TEMP}/site/index.html" "${RUNNER_TEMP}/site/style.css" "${RUNNER_TEMP}/site/filter.js" docs/
+      - name: Publish only reviewed generated data and static assets
+        id: publish
+        env:
+          FORCE_DEPLOY: ${{ inputs.force_deploy }}
+        run: |
+          test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+          git add -- docs/data docs/index.html docs/style.css docs/filter.js
+          if git diff --cached --quiet; then
+            echo "No public record changes"
+            echo "deploy=${FORCE_DEPLOY:-false}" >> "$GITHUB_OUTPUT"
+          else
+            git -c user.name='github-actions[bot]' -c user.email='41898282+github-actions[bot]@users.noreply.github.com' commit -m 'Update static release audit records'
+            git push origin HEAD:refs/heads/main
+            echo "deploy=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Package only validated dashboard and normalized public records
+        if: steps.publish.outputs.deploy == 'true'
+        run: cp -a docs/data "${RUNNER_TEMP}/site/data"
+      - uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b
+        if: steps.publish.outputs.deploy == 'true'
+        with:
+          path: ${{ runner.temp }}/site
+  deploy:
+    if: needs.update.outputs.deploy == 'true'
+    needs: update
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Confirm publication still corresponds to main
+        env:
+          EXPECTED_HEAD: ${{ needs.update.outputs.head }}
+          REPO_URL: ${{ github.server_url }}/${{ github.repository }}.git
+        run: test "$(git ls-remote "$REPO_URL" refs/heads/main | cut -f1)" = "$EXPECTED_HEAD"
+      - name: Deploy validated static Pages artifact
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e
