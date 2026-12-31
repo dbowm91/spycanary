@@ -1,0 +1,143 @@
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT/"pipeline"))
+from public_audit import project,validate_record,write_data
+from discover_npm import canonical
+from review_queue import compile_queue,validate_queue,encode_queue,job_identity
+from review_worker import Ledger,poll_once,run_fixture,bounded_process,config
+
+PROFILE="owner-local-review-v1"
+ARTIFACT="fixture-linux-x64-package-members"
+SETTINGS={"schema_version":1,"repository":"dbowm91/spycanary","profiles":[PROFILE],"artifact_ids":[ARTIFACT]}
+SCANNER=ROOT/"target/release/spycanary"
+URL="https://registry.npmjs.org/@example/fixture/-/fixture-1.0.0.tgz"
+
+
+def fixture(root):
+    archive=root/"fixture.tgz"
+    payload=b"ptrace opentelemetry PRIVATE_DO_NOT_EXPORT"
+    with tarfile.open(archive,"w:gz",format=tarfile.USTAR_FORMAT) as t:
+        item=tarfile.TarInfo("package/private-filename");item.size=len(payload);t.addfile(item,io.BytesIO(payload))
+    raw=archive.read_bytes();digest=hashlib.sha256(raw).hexdigest()
+    extracted=root/"tree/package";extracted.mkdir(parents=True);(extracted/"private-filename").write_bytes(payload)
+    report=root/"report.json"
+    result=subprocess.check_output([str(SCANNER),"scan",str(extracted.parent),"--artifact-id",ARTIFACT,"--version","1.0.0","--source-url",URL,"--archive-sha256",digest])
+    report.write_bytes(result)
+    manifest={"report":report.name,"report_sha256":hashlib.sha256(result).hexdigest(),"artifact_id":ARTIFACT,"version":"1.0.0","scanned_at":"2026-12-31T00:00:00Z","source_url":URL,"archive_sha256":digest,"scope":"verified-tgz-all-regular-members"}
+    row=project(report,manifest,"@example/fixture","linux","x64","sha512-"+base64.b64encode(hashlib.sha512(raw).digest()).decode())
+    data=root/"data";write_data(data,{validate_record(row):(row,canonical(row))},{})
+    policy={"schema_version":1,"enabled":True,"review_profile_id":PROFILE,"artifact_ids":[ARTIFACT]}
+    queue=compile_queue(data,policy)
+    return data,policy,queue,archive
+
+
+@unittest.skipUnless(os.name=="posix","POSIX fixture worker")
+class Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp=tempfile.TemporaryDirectory()
+        self.root=Path(self.temp.name).resolve()
+        self.data,self.policy,self.raw,self.archive=fixture(self.root)
+        self.jobs=validate_queue(self.raw,self.data,{PROFILE},{ARTIFACT})
+        self.ledger=Ledger(self.root/"state")
+    def tearDown(self):
+        self.ledger.close();self.temp.cleanup()
+
+    def test_queue_canonical_identity_and_tamper(self):
+        self.assertEqual(self.raw,compile_queue(self.data,self.policy))
+        job=self.jobs[0]
+        schema=json.loads((ROOT/"pipeline/review-queue.schema.json").read_text())
+        self.assertEqual(set(schema["properties"]["jobs"]["items"]["required"]),set(job))
+        self.assertEqual(job["job_id"],job_identity({k:v for k,v in job.items() if k!="job_id"}))
+        self.assertEqual(validate_queue(compile_queue(self.data,{**self.policy,"enabled":False}),self.data,{PROFILE}),[])
+        with self.assertRaises(ValueError):validate_queue(self.raw,self.data,{"unapproved"})
+        with self.assertRaises(ValueError):validate_queue(self.raw,self.data,{PROFILE},{"other"})
+        with self.assertRaises(ValueError):encode_queue([job,job])
+        for field,value in (("source_url","https://evil.example/test"),("report_sha256","0"*64),("requested_at","2026-01-01T00:00:00Z"),("command","run this")):
+            changed={**job,field:value}
+            changed["job_id"]=job_identity({k:v for k,v in changed.items() if k!="job_id"})
+            with self.assertRaises(ValueError):validate_queue(encode_queue([changed]),self.data,{PROFILE})
+        with self.assertRaises(ValueError):validate_queue(self.raw+b" ",self.data,{PROFILE})
+
+    def test_etag_backoff_and_work_leases(self):
+        called=[]
+        def first(url,etag):
+            called.append((url,etag));return 200,'"first"',self.raw
+        self.assertEqual(poll_once(self.ledger,SETTINGS,self.data,100,first),"updated")
+        self.assertEqual(called,[("https://raw.githubusercontent.com/dbowm91/spycanary/main/docs/api/v1/review-jobs.json","")])
+        self.assertEqual(poll_once(self.ledger,SETTINGS,self.data,101,first),"backoff")
+        def second(url,etag):
+            self.assertEqual(etag,'"first"');return 304,etag,b""
+        self.assertEqual(poll_once(self.ledger,SETTINGS,self.data,400,second),"unchanged")
+        def fail(url,etag):raise OSError("fake offline")
+        self.assertEqual(poll_once(self.ledger,SETTINGS,self.data,700,fail),"stale_error")
+        self.assertEqual(poll_once(self.ledger,SETTINGS,self.data,701,first),"backoff")
+        with self.assertRaises(ValueError):poll_once(self.ledger,{**SETTINGS,"repository":"other/repo"},self.data,800,first)
+        self.assertEqual(self.ledger.enqueue(self.jobs),0)
+        first_lease=self.ledger.claim(1000);self.assertEqual(first_lease["attempt"],1)
+        self.assertIsNone(self.ledger.claim(1001))
+        self.assertIsNone(self.ledger.claim(2200))
+        retry=self.ledger.claim(2260);self.assertEqual(retry["attempt"],2)
+        with self.assertRaises(ValueError):self.ledger.finish(first_lease,2261,"bad")
+        self.ledger.finish(retry,2261)
+        self.assertIsNone(self.ledger.claim(10000))
+
+    def test_real_cli_fake_harness_and_durable_noop(self):
+        self.assertEqual(self.ledger.enqueue(self.jobs),1)
+        self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,1000),"awaiting_human_review")
+        final=self.ledger.root/"results"/self.jobs[0]["job_id"]
+        self.assertEqual({p.name for p in final.iterdir()},{"packet.json","result.json","validation.json","worker.json"})
+        packet=(final/"packet.json").read_text()
+        self.assertNotIn("PRIVATE_DO_NOT_EXPORT",packet);self.assertNotIn("private-filename",packet)
+        receipt=json.loads((final/"validation.json").read_text())
+        self.assertTrue(receipt["human_review_required"])
+        self.assertEqual(receipt["runtime_behavior"],"untested")
+        worker=json.loads((final/"worker.json").read_text())
+        self.assertEqual(worker["mode"],"synthetic_fixture");self.assertFalse(worker["publication"])
+        self.ledger.close();self.ledger=Ledger(self.root/"state")
+        self.assertEqual(self.ledger.enqueue(self.jobs),0)
+        with patch("review_worker.bounded_process",side_effect=AssertionError("must not rerun")):
+            self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,5000),"idle")
+
+    def test_crash_after_result_retention_recovers_without_repeat(self):
+        self.ledger.enqueue(self.jobs)
+        self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,1000),"awaiting_human_review")
+        jobid=self.jobs[0]["job_id"]
+        # Simulate retained files and a process exit before its ledger commit.
+        self.ledger.connection.execute("UPDATE jobs SET state='leased',lease_until=2200,nonce='expired',result_sha256=NULL WHERE id=?",(jobid,))
+        self.assertIsNone(self.ledger.claim(2200))
+        with patch("review_worker.bounded_process",side_effect=AssertionError("must recover without invoking")):
+            self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,2260),"awaiting_human_review")
+
+    def test_invalid_archive_never_invokes_fake_harness(self):
+        self.ledger.enqueue(self.jobs)
+        self.archive.write_bytes(b"altered")
+        with patch("review_worker.bounded_process",side_effect=AssertionError("must not invoke")):
+            self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,1000),"retry_or_failed")
+            self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,1001),"idle")
+            self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,1060),"retry_or_failed")
+            self.assertEqual(run_fixture(self.ledger,self.archive,SCANNER,5000),"idle")
+
+    def test_process_output_timeout_and_env_scrub(self):
+        script=str(Path(sys.executable).resolve())
+        with self.assertRaises(ValueError):
+            bounded_process([script,"-I","-S","-c","import sys;sys.stdin.read();sys.stdout.write('x'*65536)"],b"{}",self.root,max_output=64)
+        with self.assertRaises(ValueError):
+            bounded_process([script,"-I","-S","-c","import time;time.sleep(10)"],b"{}",self.root,timeout=.1)
+        with patch.dict(os.environ,{"SPYCANARY_SECRET":"hidden"}):
+            result=bounded_process([script,"-I","-S","-c","import os,sys;sys.stdin.read();print(os.environ.get('SPYCANARY_SECRET','not-present'))"],b"{}",self.root)
+        self.assertEqual(result.strip(),b"not-present")
+
+
+if __name__=="__main__":unittest.main()

@@ -122,3 +122,49 @@ filesystem access, repository write credentials or access to API keys. A
 locally hosted harness that proxies remote inference still sends prompts
 outside the machine. The optional boundary does not configure that harness,
 publish annotations or change the scheduled public audit.
+
+## Local review-worker protocol (fixture rehearsal)
+
+A separate local queue protocol can associate a review request with an
+immutable public full-package observation. The checked-in policy example
+is **disabled**; no public queue endpoint, background daemon, model, API key,
+repo token or review publication is enabled by this foundation.
+
+```sh
+python3 pipeline/review_queue.py docs/data pipeline/review-policy.example.json
+```
+
+For a private local rehearsal, copy the policy example, explicitly enable it
+and choose the approved artifact IDs/profile. Generate a queue, inspect it,
+and use `--only-job JOB_ID` to select one exact existing observation. The
+fixture worker accepts exactly one job and its matching verified local archive:
+
+```sh
+python3 pipeline/review_queue.py docs/data private-policy.json --only-job JOB_ID > private-queue.json
+python3 pipeline/review_worker.py private-queue.json docs/data pipeline/review-worker.example.json private-state release.tgz target/release/spycanary
+```
+
+Run with physical paths and a new private state directory on Linux or macOS.
+The local worker checks the normalized record and queue identity, verifies
+the supplied archive, reproduces the exact canonical report SHA-256,
+exports a metadata-only evidence packet, runs a fixed **synthetic** stdin/stdout
+reviewer, and invokes the offline validator. It retains the packet, synthetic
+result, validation and explicit fixture receipt for human review. No actual
+model is invoked and there is no publication operation. Do not publish these
+fixture results.
+
+The local SQLite ledger is durable, allows one lease, and deduplicates the
+same job on reruns. Failed acquisitions or validation are bounded to two
+attempts with backoff; an expired lease recovers, including a retained result
+after a crash without rerunning the reviewer. The queue polling transport
+helper has a pinned repository-derived HTTPS origin, ETag and bounded
+backoff, but the foundation does not launch or schedule polling. Its network
+path is tested with a fake transport, not an active public endpoint.
+
+The fake subprocess uses explicit arguments, no shell, a scrubbed environment,
+bounded stdin/stdout, timeout and a private empty working directory. This is
+**not** a sandbox for arbitrary model harnesses. Actual mcode or another
+configured harness must have an appropriate OS sandbox/tool restrictions and
+an explicitly authorized local profile before replacing the fixture adapter.
+A separate credential-isolated, human-approved publication step would be
+required for any public advisory annotation.
