@@ -92,8 +92,11 @@ is durable and no repeat occurs.
 
 The bounded POSIX child transport also accepts an internal, nonblocking
 ownership checkpoint. It runs before spawn, during pipe I/O, while waiting
-for exit after EOF, and before accepting output. Revocation terminates and
-reaps the child's process group. This is the transport prerequisite for a
+for exit after EOF, and before accepting output. Revocation attempts to terminate the child's process group and reaps the
+owned child. If the group signal is refused after the child has exited, the
+original revocation is preserved. A refusal while the child is still live
+fails closed and attempts direct child termination; no output is accepted.
+This is not a containment guarantee for arbitrary descendant processes. This is the transport prerequisite for a
 future independent snapshot-refresh supervisor; the current fixture completion
 method still does not refresh snapshots or renew leases while scanning. No
 new executable selection, network polling or execution CLI is introduced.

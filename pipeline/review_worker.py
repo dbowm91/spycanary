@@ -301,13 +301,30 @@ def _bounded_child(args,packet,cwd,env,timeout,max_output,checkpoint):
         completed=True
         return bytes(output)
     finally:
-        selected.close()
-        if not completed:
-            try:os.killpg(process.pid,signal.SIGKILL)
-            except ProcessLookupError:pass
-            process.wait()
-        for pipe in (process.stdin,process.stdout):
-            if pipe and not pipe.closed:pipe.close()
+        try:
+            selected.close()
+            if not completed:
+                _reap_cancelled_child(process)
+        finally:
+            for pipe in (process.stdin,process.stdout):
+                if pipe and not pipe.closed:pipe.close()
+
+
+def _reap_cancelled_child(process):
+    try:
+        os.killpg(process.pid,signal.SIGKILL)
+    except ProcessLookupError:
+        pass
+    except PermissionError:
+        # A short-lived child may exit before the group signal on macOS.
+        try:
+            process.wait(timeout=0.25)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=2)
+            raise RuntimeError("fixture process-group cleanup refused")
+        return
+    process.wait(timeout=2)
 
 
 FAKE_SCRIPT = """

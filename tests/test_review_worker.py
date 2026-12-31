@@ -331,6 +331,50 @@ class Tests(unittest.TestCase):
         self.assertLess(time.monotonic()-start,5)
         self.assertEqual((self.root/"slow.json").stat().st_size,0)
 
+    def test_group_signal_exit_race_reaps_child_and_preserves_revocation(self):
+        script=Path(sys.executable).resolve()
+        spawn=subprocess.Popen
+        children=[];calls=[]
+        def launch(*args,**kwargs):
+            child=spawn(*args,**kwargs)
+            children.append(child)
+            return child
+        def keep():
+            calls.append(True)
+            return len(calls)<2
+        def denied_after_exit(pid,sig):
+            self.assertEqual(pid,children[0].pid)
+            children[0].wait(timeout=2)
+            raise PermissionError("simulated exited group")
+        path=self.root/"exit-race.json"
+        with patch("review_worker.subprocess.Popen",side_effect=launch),patch("review_worker.os.killpg",side_effect=denied_after_exit):
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                scanner_output(script,["-I","-S","-c","print('fixture')"],path,64,10,keep)
+        self.assertIsNotNone(children[0].returncode)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertEqual(path.stat().st_size,0)
+
+    def test_group_signal_live_refusal_reaps_owned_child_and_fails_closed(self):
+        script=Path(sys.executable).resolve()
+        spawn=subprocess.Popen
+        children=[];calls=[]
+        def launch(*args,**kwargs):
+            child=spawn(*args,**kwargs)
+            children.append(child)
+            return child
+        def keep():
+            calls.append(True)
+            return len(calls)<2
+        path=self.root/"group-refused.json"
+        started=time.monotonic()
+        with patch("review_worker.subprocess.Popen",side_effect=launch),patch("review_worker.os.killpg",side_effect=PermissionError("simulated live group refusal")):
+            with self.assertRaisesRegex(RuntimeError,"process-group cleanup refused"):
+                scanner_output(script,["-I","-S","-c","import time;time.sleep(20)"],path,64,10,keep)
+        self.assertLess(time.monotonic()-started,5)
+        self.assertIsNotNone(children[0].returncode)
+        self.assertTrue(children[0].stdout.closed)
+        self.assertEqual(path.stat().st_size,0)
+
     def test_real_scanner_checkpoint_preserves_bytes_and_fences_revocation(self):
         job=self.jobs[0]
         first=self.root/"first";first.mkdir()
