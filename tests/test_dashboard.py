@@ -55,6 +55,42 @@ class Tests(unittest.TestCase):
                 f.writestr('../forbidden','no')
             with self.assertRaises(ValueError): extract_zip(z,base/'out')
             self.assertFalse((base/'forbidden').exists())
+    def test_asset_urls_follow_exact_content_bytes(self):
+        import shutil
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            assets=root/'assets'
+            shutil.copytree(ROOT/'dashboard/assets',assets)
+            manifest=ROOT/'dashboard/demo/manifest.json'
+            with patch('build.BASE',root):
+                build(manifest,root/'first')
+                first=(root/'first/index.html').read_text()
+                style=hashlib.sha256((assets/'style.css').read_bytes()).hexdigest()
+                script=hashlib.sha256((assets/'filter.js').read_bytes()).hexdigest()
+                self.assertIn(f'href="style.css?v={style}"',first)
+                self.assertIn(f'src="filter.js?v={script}"',first)
+                with (assets/'style.css').open('ab') as f:
+                    f.write(b'\n/* cache witness */\n')
+                build(manifest,root/'second')
+                second=(root/'second/index.html').read_text()
+                changed=hashlib.sha256((assets/'style.css').read_bytes()).hexdigest()
+                self.assertNotEqual(changed,style)
+                self.assertIn(f'href="style.css?v={changed}"',second)
+                self.assertIn(f'src="filter.js?v={script}"',second)
+                self.assertNotIn(f'href="style.css?v={style}"',second)
+                with (assets/'filter.js').open('ab') as f:
+                    f.write(b'\n/* script cache witness */\n')
+                build(manifest,root/'third')
+                third=(root/'third/index.html').read_text()
+                changed_script=hashlib.sha256((assets/'filter.js').read_bytes()).hexdigest()
+                self.assertNotEqual(changed_script,script)
+                self.assertIn(f'href="style.css?v={changed}"',third)
+                self.assertIn(f'src="filter.js?v={changed_script}"',third)
+                self.assertNotIn(f'src="filter.js?v={script}"',third)
+                self.assertNotIn('href="https://',second)
+                self.assertNotIn('src="https://',second)
+
     def test_published_snapshot_matches_renderer_and_filters(self):
         from public_audit import render_public
         with tempfile.TemporaryDirectory() as tmp:
