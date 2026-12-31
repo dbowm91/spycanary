@@ -154,6 +154,76 @@ class LedgerTests(unittest.TestCase):
             finally:
                 ledger.close()
 
+    def test_fixture_reservation_fences_revocation_and_reflag(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = SnapshotLedger(Path(temp).resolve() / "state", SETTINGS)
+            try:
+                args = (JOB["job_id"], "fixture-model-v1", "1" * 64, "2" * 64)
+                self.assertIsNone(ledger.claim_fixture(*args, 100))
+                ledger.reconcile(A, [JOB], 100)
+                first = ledger.claim_fixture(*args, 101)
+                self.assertEqual(first["job"], JOB)
+                self.assertEqual(first["attempt"], 1)
+                self.assertIsNone(ledger.claim_fixture(*args, 102))
+                self.assertTrue(ledger.heartbeat_fixture(first, 150))
+                ledger.reconcile(B, [], 151)
+                ledger.reconcile(A, [JOB], 152)
+                self.assertFalse(ledger.heartbeat_fixture(first, 153))
+                self.assertFalse(ledger.abandon_fixture(first, 153))
+                self.assertIsNone(ledger.claim_fixture(*args, 153))
+                second = ledger.claim_fixture(*args, 211)
+                self.assertEqual(second["execution_id"], first["execution_id"])
+                self.assertNotEqual(second["nonce"], first["nonce"])
+                self.assertEqual(second["attempt"], 2)
+                self.assertFalse(ledger.abandon_fixture(first, 212))
+                self.assertTrue(ledger.abandon_fixture(second, 212))
+                self.assertIsNone(ledger.claim_fixture(*args, 300))
+                revised = ledger.claim_fixture(JOB["job_id"], "fixture-model-v1",
+                                               "3" * 64, "2" * 64, 300)
+                self.assertNotEqual(revised["execution_id"], first["execution_id"])
+                ledger.stale(301)
+                self.assertFalse(ledger.heartbeat_fixture(revised, 302))
+            finally:
+                ledger.close()
+
+    def test_fixture_reservation_timeout_and_restart(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "state"
+            args = (JOB["job_id"], "fixture-model-v1", "1" * 64, "2" * 64)
+            ledger = SnapshotLedger(root, SETTINGS)
+            ledger.reconcile(A, [JOB], 100)
+            first = ledger.claim_fixture(*args, 100)
+            ledger.close()
+            ledger = SnapshotLedger(root, SETTINGS)
+            try:
+                self.assertFalse(ledger.heartbeat_fixture(first, 191))
+                second = ledger.claim_fixture(*args, 251)
+                self.assertEqual(second["attempt"], 2)
+                self.assertFalse(ledger.heartbeat_fixture(second, 250))
+                revised = ledger.claim_fixture(JOB["job_id"], "fixture-model-v2",
+                                               "1" * 64, "2" * 64, 260)
+                ledger.reconcile(B, [JOB], 401)
+                self.assertFalse(ledger.heartbeat_fixture(revised, 402))
+                self.assertFalse(ledger.abandon_fixture(first, 402))
+            finally:
+                ledger.close()
+
+    def test_fixture_reservation_absolute_deadline(self):
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = SnapshotLedger(Path(temp).resolve() / "state", SETTINGS)
+            try:
+                ledger.reconcile(A, [JOB], 100)
+                lease = ledger.claim_fixture(JOB["job_id"], "fixture-model-v1",
+                                             "1" * 64, "2" * 64, 100)
+                for now in range(160, 3700, 60):
+                    if (now - 100) % 240 == 0:
+                        ledger.reconcile(A, [JOB], now)
+                    self.assertTrue(ledger.heartbeat_fixture(lease, now))
+                ledger.reconcile(A, [JOB], 3700)
+                self.assertFalse(ledger.heartbeat_fixture(lease, 3700))
+            finally:
+                ledger.close()
+
     def test_single_process_and_reconfiguration(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp).resolve() / "state"
