@@ -1,0 +1,19 @@
+# Optional metadata-only check. Persistent audit history needs a private store.
+name: SpyCanary npm discovery
+on:
+  workflow_dispatch:
+  # Enable only after review and choosing a schedule:
+  # schedule:
+  #   - cron: '17 7 * * 1'
+permissions:
+  contents: read
+jobs:
+  discover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Discover reviewed platform releases, no downloads
+        run: python3 pipeline/discover_npm.py pipeline/npm-variants.example.json "${RUNNER_TEMP}/private-history"

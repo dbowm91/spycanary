@@ -1,0 +1,47 @@
+{
+  "assessment": {
+    "conclusion": "not_a_spyware_verdict",
+    "runtime_behavior": "untested",
+    "static_only": true
+  },
+  "coverage": {
+    "complete": true,
+    "scanned_bytes": 123,
+    "scanned_files": 1,
+    "skipped": []
+  },
+  "files": [
+    {
+      "entropy_millibits": 0,
+      "findings": [
+        {
+          "category": "demo",
+          "detail": "PRIVATE_DETAIL_SENTINEL",
+          "evidence": [
+            {
+              "length": 1,
+              "marker_id": "PRIVATE_MARKER_SENTINEL",
+              "offset": 0
+            }
+          ],
+          "kind": "static_indicator",
+          "rule_id": "demo-marker-a"
+        }
+      ],
+      "format": "demo",
+      "path": "PRIVATE_PATH_SENTINEL",
+      "sha256": "0000000000000000000000000000000000000000000000000000000000000000",
+      "size": 123
+    }
+  ],
+  "limits": {},
+  "provenance": {
+    "archive_sha256": null,
+    "artifact_id": "FictionalDemo",
+    "source_url": null,
+    "version": "1.0.0"
+  },
+  "ruleset_version": "demo-1",
+  "scanner_version": "demo-1",
+  "schema_version": 1
+}

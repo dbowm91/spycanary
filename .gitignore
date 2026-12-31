@@ -1,0 +1,10 @@
+/target/
+/reports/
+/artifacts/
+
+/demo-site/
+/site/
+__pycache__/
+
+/history/
+/site-final/

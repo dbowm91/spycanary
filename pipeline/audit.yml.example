@@ -1,0 +1,28 @@
+# Copy to .github/workflows only after review and an explicit nonempty allowlist.
+name: SpyCanary static audit
+on:
+  workflow_dispatch:
+  # Enable only after validating the first manual run:
+  # schedule:
+  #   - cron: '17 7 * * 1'
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build only the reviewed scanner
+        run: cargo build --release --locked
+      - name: Scan exact allowlisted packages, project sanitized reports
+        run: python3 pipeline/audit_allowlist.py pipeline/packages.json "${RUNNER_TEMP}/privacy-dashboard" "${PWD}/target/release/spycanary"
+      - name: Retain sanitized dashboard for review (no publication)
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: privacy-dashboard
+          path: ${{ runner.temp }}/privacy-dashboard/
+          if-no-files-found: error
+          retention-days: 7

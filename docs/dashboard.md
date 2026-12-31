@@ -1,0 +1,128 @@
+# SpyCanary dashboard and read-only audit pipeline
+
+A provisional, standalone companion for the Rust static scanner. No vendor
+packages are executed and no real vendor assertions are included. It does not
+measure network traffic, runtime behavior, actual permission usage, or spyware.
+
+## Try the synthetic demo
+
+Python 3.10+ and a browser are sufficient; the dashboard has no dependencies,
+external assets, analytics, or runtime service. From this directory:
+
+```sh
+python3 -m unittest discover -s tests -v
+python3 dashboard/build.py dashboard/demo/manifest.json demo-site
+python3 -m http.server 8000 --bind 127.0.0.1 --directory demo-site
+```
+
+Open http://127.0.0.1:8000. The synthetic timeline is intentionally fictional
+and illustrates complete vs incomplete coverage, observation changes, and
+static vs heuristic evidence. It must never be displayed as a real scan.
+
+## Generate a dashboard from actual scanner reports
+
+The input is the scanner's sanitized schema v1 JSON; reports must be immutable
+and named in an operator-reviewed manifest. See the demo manifest shape; for
+actual reports use `synthetic: false` in a **separate** manifest. Each entry
+names its expected artifact/version, exact report SHA-256, scan timestamp in
+UTC, source HTTPS URL (no credentials/query/fragment), external archive SHA-256
+if available, and declared inspection scope. Dates are operator metadata,
+not inferred from the package timestamp. Rule IDs and severity labels are
+operator-allowlisted. If a rule has not been risk-rated, use `unrated`.
+Unknown rules, changed hashes, unsupported schema or conflicting metadata
+fail closed. The generator publishes only the public allowlisted metadata,
+coverage counts, finding IDs/classes/counts, and provenance hashes.
+Raw paths, details, file hashes, offsets, markers and reports are not copied.
+
+The comparison is between successive scans of an artifact on the same scope,
+scanner, ruleset and limits, with complete coverage; absence of a rule does not prove
+absence of behavior, especially outside that scope. The public UI shows rule
+presence differences, not exact file identities. A latest scan without any
+observations is not a safety verdict. Runtime remains untested. To retain
+history, keep explicitly reviewed manifest entries and report bytes together in
+a private or otherwise controlled evidence store, then regenerate to a **new,
+empty** output directory. Do not copy raw reports or demo data into public hosting.
+
+## Rehearse the periodic pipeline
+
+`pipeline/audit.yml.example` is inert; do not enable publication. The owner
+must review each artifact for authorization/terms and provide an immutable,
+public HTTPS package URL, exact SHA-256 (and optional registry_integrity SHA-512 in SRI form), artifact ID, version and scope in
+`pipeline/packages.json` based on the empty example. Rule IDs must be
+reviewed first. The script accepts only explicit allowlisted entries, rejects
+redirects, validates compressed bytes before inspection, and never runs
+downloaded artifacts. It supports `file-bytes-v1` (container bytes only) or
+`zip-regular-members-v1` (bounded regular-file extraction into a private temporary
+directory), or `tgz-regular-members-v1` (strict regular TAR members in gzip, bounded stream and payload, no extended-header or link support). Other packages/containers require independent qualification.
+Any nested archive limitation remains part of scanner coverage. The example
+builds the repository's own scanner with Cargo's locked dependency graph,
+not a vendor executable. Adjust binary name if the project chooses another.
+Run native scanner unit tests during normal CI independently.
+
+Manual workflow first, then opt into the shown weekly schedule after verifying
+the exact pinned workflow dependencies, package distribution URL, checksums,
+scanner output and generated dashboard. The workflow produces only a
+sanitized dashboard review artifact. It does not deploy, write repository
+history or automatically discover new versions. A separate owner-reviewed history process can retain reports and regenerate a timeline. For an operator-local run, pass `--private-evidence-dir /path/to/new-private-directory` to preserve original reports and the manifest as owner-only files (0600) under a new 0700 directory. Keep this separate from public output, and never upload it to public-repository CI artifacts automatically. Source additions,
+new releases and changed checksum require allowlist review; scans must not
+quietly drift to latest.
+
+The output's three static files can later be hosted by any static web server or
+GitHub Pages following owner approval. Prefer HTTP response security headers
+including Content-Security-Policy (the HTML contains a restrictive CSP meta tag),
+Referrer-Policy: no-referrer, X-Content-Type-Options: nosniff,
+and frame-ancestors 'none' in the response CSP. The page uses no third-party
+JavaScript or analytics, no script network connections, and relative assets.
+
+## Optional official npm discovery and immutable local history
+
+The pinned allowlist workflow above is the explicit-input option. To track new
+versions for reviewed platform-specific npm packages, use the separate
+discovery command:
+
+```sh
+python3 pipeline/discover_npm.py pipeline/npm-variants.example.json history
+```
+
+This performs HTTPS metadata discovery only. The default operation does not
+download binaries, create history, or write reports. It checks each reviewed
+package name, OS and CPU, compares the latest tag record against its exact
+immutable version record, requires an exact registry archive URL and a SHA-512
+integrity value, and refuses redirects. The example currently includes only
+the two verified Claude native npm variants. Other packaging schemes need a
+reviewed resolver, not an assumption that their latest tag points to a native
+variant.
+
+To explicitly opt into private local auditing:
+
+```sh
+cargo build --release --locked
+python3 pipeline/discover_npm.py pipeline/npm-variants.example.json history --audit target/release/spycanary
+```
+
+The archive is downloaded to a private temporary directory, checked against
+registry SHA-512, and supplied with a locally calculated SHA-256. The strict
+TGZ reader rejects unsafe members; the scanner must complete before history
+is retained. The history directory contains a version-specific receipt,
+canonical report and (when available) comparison against the last successful
+audit. Nothing from the vendor archive is kept there. Existing matching
+versions are no-ops; changes to previously recorded version metadata fail
+closed. An error reports the last good scan metadata rather than replacing it.
+The command emits a per-variant JSON status (including failures) for the
+operator to review. Run one writer at a time against a private history
+directory. Registry integrity is not a publisher signature or a guarantee
+against registry compromise.
+
+No scheduler is enabled by default, no public history is generated
+automatically, and no upload or publication is performed. Review reports and
+construct a dashboard manifest before publishing any derivative. A date in
+the report manifest is the scan completion/observation date, not necessarily
+release publication date.
+
+When comparing a retrospectively acquired older release, include both
+`released_at` (UTC seconds, verified from the official registry) and
+`release_source_url` (public HTTPS provenance) on all manifest rows of that
+artifact. The viewer orders such a group by recorded release date; otherwise
+it orders by scan time and explicitly labels the most recent **scan**. This
+avoids presenting an older artifact as a newer release just because it was
+inspected later.
