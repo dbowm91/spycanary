@@ -40,7 +40,7 @@ def name(node, imports):
 def inspect_source(data):
     """Return only syntactic leads within a supported straight-line module."""
     if len(data) > MAX_BYTES:
-        return {"status": "limit", "leads": []}
+        return {"schema_version": 1, "status": "limit", "leads": [], "runtime_behavior": "untested", "data_transfer": "unestablished"}
     result = {
         "schema_version": 1,
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -129,7 +129,7 @@ def inspect_source(data):
                     sink(stmt.value)
             else:
                 raise Unsupported()
-    except Unsupported:
+    except (Unsupported, RecursionError):
         result["status"] = "unsupported_or_malformed"
         return result
     except OverflowError:
