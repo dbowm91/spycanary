@@ -47,7 +47,7 @@ Generate a local dashboard from a reviewed manifest using Python 3:
 python3 dashboard/build.py dashboard/demo/manifest.json demo-site
 ```
 
-See [dashboard and acquisition workflow](docs/dashboard.md) for the manifest format and limitations. The demo is synthetic; no dashboard is deployed.
+See [dashboard and acquisition workflow](docs/dashboard.md) for the manifest format and limitations. The demo is synthetic. The [public dashboard](https://dbowm91.github.io/spycanary/) publishes normalized static audit records separately.
 
 ## Optional offline model-review boundary
 
@@ -159,7 +159,7 @@ same job on reruns. Failed acquisitions or validation are bounded to two
 attempts with backoff; an expired lease recovers, including a retained result
 after a crash without rerunning the reviewer. The queue polling transport
 helper has a pinned repository-derived HTTPS origin, ETag and bounded
-backoff, but the foundation does not launch or schedule polling. Its network
+backoff, but the fixture worker does not launch or schedule polling. Its network
 path is tested with a fake transport, not an active public endpoint.
 
 The fake subprocess uses explicit arguments, no shell, a scrubbed environment,
@@ -169,3 +169,37 @@ configured harness must have an appropriate OS sandbox/tool restrictions and
 an explicitly authorized local profile before replacing the fixture adapter.
 A separate credential-isolated, human-approved publication step would be
 required for any public advisory annotation.
+
+## Local review snapshot daemon (poll-only)
+
+The owner-operated poller tracks the immutable jobs served by the public
+review API. It uses the fixed GitHub repository main ref, then reads the queue,
+policy and selected normalized records at that **same commit**. It checks the
+ref again before accepting the snapshot, verifies canonical record hashes and
+job IDs, and reconciles local flags atomically. The public Pages API is a view;
+the pinned repository snapshot is the daemon's source of truth.
+
+On Linux or macOS, start with the checked-in allowlist example and a new
+private directory:
+
+```sh
+python3 pipeline/review_daemon.py pipeline/review-worker.example.json private-snapshot-state --once
+# Remove --once to run in the foreground and poll periodically.
+```
+
+This process only performs read-only GitHub HTTPS requests. It has no API key,
+does not download vendor archives, launch a model or execute any queue content,
+and cannot publish any findings. Its state database is separate from the
+fixture-worker database. It locks the local state against concurrent daemon
+instances, remembers immutable job IDs across restarts, and revokes absent
+flags only after a complete valid snapshot. Failed or expired snapshots are
+explicitly stale; a last-known flag is not permission to start work. The
+summary exposes counts, commit and status only, not private evidence. Polling
+is bounded and failures back off; a fresh empty queue is normal.
+
+See [local review operation and reviewer contract](docs/review-daemon.md)
+and the [metadata review skill](skills/metadata-review/SKILL.md).
+A configured harness runner, model/prompt-specific execution receipts,
+lease fencing and human-approved publication are deliberately separate
+future steps. Do not connect a model to the poll-only database by treating
+its last-known flags as executable commands.

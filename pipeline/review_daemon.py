@@ -1,0 +1,298 @@
+#!/usr/bin/env python3
+"""Poll and reconcile the owner-approved public review queue. No model runner."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import sqlite3
+import stat
+import sys
+import time
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+from urllib.parse import quote
+from urllib.request import Request, build_opener, ProxyHandler
+
+from audit_allowlist import NoRedirect
+from build import require, sha, token
+from discover_npm import VERSION, canonical
+from public_audit import MAX_RECORD_BYTES
+from review_queue import (JOB_FIELDS, MAX_JOBS, MAX_QUEUE_BYTES, POLICY_ID, build_job,
+                          encode_queue, exact_fields)
+from review_worker import config, private_root, MAX_LEDGER_JOBS
+
+REPOSITORY = "dbowm91/spycanary"
+REF_URL = "https://api.github.com/repos/" + REPOSITORY + "/git/ref/heads/main"
+RAW_ROOT = "https://raw.githubusercontent.com/" + REPOSITORY + "/"
+COMMIT = re.compile(r"[0-9a-f]{40}\Z")
+POLL_SECONDS = 300
+MAX_POLICY_BYTES = 64 * 1024
+SNAPSHOT_SECONDS = 180
+
+
+def commit_sha(value):
+    require(isinstance(value, str) and COMMIT.fullmatch(value), "invalid commit SHA")
+    return value
+
+
+def get_bytes(url, maximum, deadline):
+    remaining = deadline - time.monotonic()
+    require(remaining > 0, "snapshot deadline")
+    request = Request(url, headers={"User-Agent": "SpyCanary-review-daemon",
+                                    "Accept": "application/json", "Cache-Control": "no-cache"})
+    # Fixed HTTPS endpoints, no redirects, no implicit proxy credentials.
+    with build_opener(ProxyHandler({}), NoRedirect()).open(
+            request, timeout=min(20, remaining)) as src:
+        data = bytearray()
+        while True:
+            require(time.monotonic() < deadline, "snapshot deadline")
+            chunk = src.read1(min(65536, maximum + 1 - len(data)))
+            require(time.monotonic() < deadline, "snapshot deadline")
+            if not chunk:
+                return bytes(data)
+            data.extend(chunk)
+            require(len(data) <= maximum, "snapshot response size limit")
+
+
+def read_snapshot(settings, fetcher=get_bytes):
+    require(settings["repository"] == REPOSITORY, "unexpected daemon repository")
+    profiles = set(settings["profiles"])
+    artifacts = set(settings["artifact_ids"])
+    deadline = time.monotonic() + SNAPSHOT_SECONDS
+
+    def fetch(url, maximum):
+        require(time.monotonic() < deadline, "snapshot deadline")
+        raw = fetcher(url, maximum, deadline)
+        require(isinstance(raw, bytes) and len(raw) <= maximum, "snapshot byte limit")
+        return raw
+
+    def read_head():
+        ref = json.loads(fetch(REF_URL, MAX_POLICY_BYTES))
+        require(isinstance(ref, dict) and ref.get("ref") == "refs/heads/main",
+                "unexpected repository ref")
+        obj = ref["object"]
+        require(isinstance(obj, dict) and obj.get("type") == "commit", "not a commit ref")
+        return commit_sha(obj["sha"])
+
+    commit = read_head()
+    root = RAW_ROOT + commit + "/"
+    raw_queue = fetch(root + "docs/api/v1/review-jobs.json", MAX_QUEUE_BYTES)
+    queue = json.loads(raw_queue)
+    exact_fields(queue, ("schema_version", "policy_id", "jobs"))
+    require(type(queue["schema_version"]) is int and queue["schema_version"] == 1
+            and queue["policy_id"] == POLICY_ID, "unsupported queue")
+    jobs = queue["jobs"]
+    require(isinstance(jobs, list) and len(jobs) <= MAX_JOBS, "queue job limit")
+
+    policy = json.loads(fetch(root + "pipeline/review-policy.json", MAX_POLICY_BYTES))
+    exact_fields(policy, ("schema_version", "enabled", "review_profile_id", "artifact_ids", "records"))
+    require(type(policy["schema_version"]) is int and policy["schema_version"] == 1
+            and type(policy["enabled"]) is bool, "unsupported policy")
+    profile = token(policy["review_profile_id"])
+    ids = policy["artifact_ids"]
+    require(isinstance(ids, list) and len(ids) <= 20, "invalid policy artifact list")
+    ids = [token(row) for row in ids]
+    require(len(set(ids)) == len(ids), "duplicate policy artifact")
+    selections = policy["records"]
+    require(isinstance(selections, list) and len(selections) <= MAX_JOBS
+            and (not policy["enabled"] or selections), "invalid selected records")
+
+    def record_name(artifact, version):
+        token(artifact)
+        require(isinstance(version, str) and len(version) <= 96
+                and VERSION.fullmatch(version), "invalid version")
+        return artifact + "--" + version + ".json"
+
+    chosen = {}
+    for row in selections:
+        exact_fields(row, ("artifact_id", "version", "record_sha256"))
+        name = record_name(row["artifact_id"], row["version"])
+        require(row["artifact_id"] in ids and name not in chosen, "invalid policy selection")
+        chosen[name] = sha(row["record_sha256"])
+
+    require(len(jobs) == (len(chosen) if policy["enabled"] else 0), "queue and policy disagree")
+    seen = set()
+    validated = []
+    for job in jobs:
+        exact_fields(job, (*JOB_FIELDS, "record_sha256", "review_profile_id",
+                           "requested_at", "review_policy_id", "job_id"))
+        name = record_name(job["artifact_id"], job["version"])
+        require(job["artifact_id"] in artifacts and profile in profiles,
+                "unapproved local artifact or profile")
+        require(name not in seen and name in chosen and sha(job["record_sha256"]) == chosen[name]
+                and job["review_profile_id"] == profile, "queue selection mismatch")
+        seen.add(name)
+        record_raw = fetch(root + "docs/data/records/" + quote(name, safe=""), MAX_RECORD_BYTES)
+        require(hashlib.sha256(record_raw).hexdigest() == chosen[name], "record digest mismatch")
+        record = json.loads(record_raw)
+        require(isinstance(record, dict) and type(record.get("schema_version")) is int,
+                "invalid record schema")
+        expected = build_job(record, record_raw, profile)
+        require(canonical(job) == canonical(expected), "job or record provenance mismatch")
+        validated.append(expected)
+    require(raw_queue == encode_queue(validated), "queue is not canonical or sorted")
+    require(read_head() == commit, "main moved during snapshot; retry")
+    return commit, validated
+
+
+class SnapshotLedger:
+    """Private poll-only ledger; deliberately separate from fixture execution."""
+    def __init__(self, root, settings):
+        require(os.name == "posix" and fcntl is not None, "local daemon requires POSIX state handling")
+        require(settings["repository"] == REPOSITORY, "unexpected daemon repository")
+        root = private_root(root)
+        db = root / "snapshot.sqlite3"
+        if not db.exists():
+            try:
+                fd = os.open(db, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+            except FileExistsError:
+                pass
+            else:
+                os.close(fd)
+        require(db.is_file() and not db.is_symlink() and db.stat().st_mode & 0o077 == 0,
+                "invalid snapshot database")
+        lock = root / "snapshot.lock"
+        self.lock = os.open(lock, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW | os.O_NONBLOCK, 0o600)
+        try:
+            info = os.fstat(self.lock)
+            require(stat.S_ISREG(info.st_mode) and info.st_mode & 0o077 == 0, "invalid snapshot lock")
+            fcntl.flock(self.lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.connection = sqlite3.connect(db, timeout=5, isolation_level=None)
+        except BaseException:
+            os.close(self.lock)
+            raise
+        try:
+            self.initialize(settings)
+        except BaseException:
+            self.close()
+            raise
+
+    def initialize(self, settings):
+        self.connection.executescript("""
+          CREATE TABLE IF NOT EXISTS jobs (
+            id TEXT PRIMARY KEY, body BLOB NOT NULL, active INTEGER NOT NULL CHECK(active IN (0, 1))
+          );
+          CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+        """)
+        self.connection.execute("BEGIN IMMEDIATE")
+        try:
+            identity = hashlib.sha256(canonical({
+                "repository": settings["repository"], "profiles": sorted(settings["profiles"]),
+                "artifact_ids": sorted(settings["artifact_ids"])})).hexdigest()
+            current = self.meta("identity")
+            require(not current or current == identity, "daemon allowlist changed; use new state")
+            self.set_meta("identity", identity)
+            self.connection.execute("COMMIT")
+        except BaseException:
+            self.connection.execute("ROLLBACK")
+            raise
+
+    def close(self):
+        try:
+            self.connection.close()
+        finally:
+            os.close(self.lock)
+
+    def meta(self, key, default=""):
+        row = self.connection.execute("SELECT value FROM meta WHERE key=?", (key,)).fetchone()
+        return row[0] if row else default
+
+    def set_meta(self, key, value):
+        self.connection.execute("INSERT OR REPLACE INTO meta VALUES (?,?)", (key, str(value)))
+
+    def reconcile(self, commit, jobs, now):
+        commit_sha(commit)
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            total = db.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+            db.execute("UPDATE jobs SET active=0 WHERE active=1")
+            for job in jobs:
+                jid = sha(job["job_id"])
+                raw = canonical(job)
+                old = db.execute("SELECT body FROM jobs WHERE id=?", (jid,)).fetchone()
+                if old:
+                    require(old[0] == raw, "immutable job body conflict")
+                    db.execute("UPDATE jobs SET active=1 WHERE id=?", (jid,))
+                else:
+                    require(total < MAX_LEDGER_JOBS, "local snapshot history limit")
+                    db.execute("INSERT INTO jobs VALUES (?,?,1)", (jid, raw))
+                    total += 1
+            self.set_meta("commit", commit)
+            self.set_meta("status", "fresh")
+            self.set_meta("checked_at", now)
+            self.set_meta("failures", 0)
+            self.set_meta("next_poll", now + POLL_SECONDS)
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def stale(self, now):
+        db = self.connection
+        db.execute("BEGIN IMMEDIATE")
+        try:
+            failures = min(8, int(self.meta("failures", "0")) + 1)
+            self.set_meta("status", "stale_error")
+            self.set_meta("checked_at", now)
+            self.set_meta("failures", failures)
+            self.set_meta("next_poll", now + min(3600, 60 * 2**(failures - 1)))
+            db.execute("COMMIT")
+        except BaseException:
+            db.execute("ROLLBACK")
+            raise
+
+    def summary(self, now):
+        active = self.connection.execute("SELECT COUNT(*) FROM jobs WHERE active=1").fetchone()[0]
+        total = self.connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0]
+        status = self.meta("status", "unchecked")
+        checked = int(self.meta("checked_at", "-1"))
+        if status == "fresh" and (now < checked or now >= checked + POLL_SECONDS):
+            status = "stale"
+        return {"snapshot_status": status, "commit": self.meta("commit") or None,
+                "last_known_flagged": active, "revoked": total - active,
+                "execution_enabled": False, "publication": False}
+
+
+def poll_once(ledger, settings, now, fetcher=get_bytes):
+    if now < int(ledger.meta("next_poll", "0")) and now >= int(ledger.meta("checked_at", "0")):
+        return "backoff"
+    try:
+        commit, jobs = read_snapshot(settings, fetcher)
+        ledger.reconcile(commit, jobs, now)
+        return "updated"
+    except (ValueError, OSError, TypeError, KeyError, sqlite3.Error, RecursionError):
+        ledger.stale(now)
+        return "stale_error"
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Poll-only local review snapshot daemon")
+    parser.add_argument("worker_config", type=Path)
+    parser.add_argument("state", type=Path)
+    parser.add_argument("--once", action="store_true", help="poll once, then exit")
+    args = parser.parse_args()
+    os.umask(0o077)
+    settings = config(args.worker_config)
+    ledger = SnapshotLedger(args.state, settings)
+    try:
+        while True:
+            state = poll_once(ledger, settings, int(time.time()))
+            if state != "backoff" or args.once:
+                print(json.dumps(ledger.summary(int(time.time())), sort_keys=True), flush=True)
+            if args.once:
+                return 1 if state == "stale_error" or ledger.summary(int(time.time()))["snapshot_status"] != "fresh" else 0
+            # Re-evaluate at most once per minute to handle wall-clock changes.
+            time.sleep(max(1, min(60, int(ledger.meta("next_poll")) - int(time.time()))))
+    except KeyboardInterrupt:
+        return 0
+    finally:
+        ledger.close()
+
+
+if __name__ == "__main__":
+    sys.exit(main())

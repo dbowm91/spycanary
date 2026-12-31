@@ -1,0 +1,171 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import sys
+import subprocess
+import tempfile
+import unittest
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "pipeline"))
+from discover_npm import canonical
+from review_daemon import (REF_URL, RAW_ROOT, REPOSITORY, SnapshotLedger, poll_once,
+                           read_snapshot)
+from review_queue import build_job, encode_queue, job_identity
+
+PROFILE = "owner-local-review-v1"
+ARTIFACT = "claude-code-linux-x64-package-members"
+VERSION = "2.1.358"
+NAME = ARTIFACT + "--" + VERSION + ".json"
+A, B = "a" * 40, "b" * 40
+SETTINGS = {"schema_version": 1, "repository": REPOSITORY,
+            "profiles": [PROFILE], "artifact_ids": [ARTIFACT]}
+# The fake HTTPS response represents the exact repository blob, not a Windows checkout with CRLF conversion.
+RECORD = subprocess.check_output(["git", "show", "HEAD:docs/data/records/" + NAME], cwd=ROOT)
+RECORD_SHA = hashlib.sha256(RECORD).hexdigest()
+JOB = build_job(json.loads(RECORD), RECORD, PROFILE)
+POLICY = {"schema_version": 1, "enabled": True, "review_profile_id": PROFILE,
+          "artifact_ids": [ARTIFACT],
+          "records": [{"artifact_id": ARTIFACT, "version": VERSION, "record_sha256": RECORD_SHA}]}
+
+
+class Fake:
+    def __init__(self, commit=A, enabled=True):
+        self.commit = commit
+        self.final_commit = commit
+        self.queue = encode_queue([JOB] if enabled else [])
+        self.policy = {**POLICY, "enabled": enabled}
+        self.record = RECORD
+        self.calls = []
+        self.head_calls = 0
+
+    def __call__(self, url, maximum, deadline):
+        self.calls.append(url)
+        if url == REF_URL:
+            self.head_calls += 1
+            sha = self.commit if self.head_calls % 2 == 1 else self.final_commit
+            return canonical({"ref": "refs/heads/main", "object": {"type": "commit", "sha": sha}})
+        root = RAW_ROOT + self.commit + "/"
+        values = {
+            root + "docs/api/v1/review-jobs.json": self.queue,
+            root + "pipeline/review-policy.json": canonical(self.policy),
+            root + "docs/data/records/" + quote(NAME, safe=""): self.record,
+        }
+        if url not in values:
+            raise AssertionError("unexpected URL: " + url)
+        return values[url]
+
+
+class SnapshotTests(unittest.TestCase):
+    def test_pins_every_fetch_and_rechecks_head(self):
+        fake = Fake()
+        self.assertEqual(read_snapshot(SETTINGS, fake), (A, [JOB]))
+        self.assertEqual(fake.calls, [
+            REF_URL, RAW_ROOT + A + "/docs/api/v1/review-jobs.json",
+            RAW_ROOT + A + "/pipeline/review-policy.json",
+            RAW_ROOT + A + "/docs/data/records/" + quote(NAME, safe=""), REF_URL,
+        ])
+        fake = Fake()
+        fake.final_commit = B
+        with self.assertRaisesRegex(ValueError, "main moved"):
+            read_snapshot(SETTINGS, fake)
+
+    def test_rejects_invalid_ref_before_any_raw_request(self):
+        fake = Fake(commit="../untrusted")
+        with self.assertRaises(ValueError):
+            read_snapshot(SETTINGS, fake)
+        self.assertEqual(fake.calls, [REF_URL])
+
+    def test_empty_policy_never_fetches_record(self):
+        fake = Fake(enabled=False)
+        self.assertEqual(read_snapshot(SETTINGS, fake), (A, []))
+        self.assertEqual(len(fake.calls), 4)
+        fake = Fake(enabled=False)
+        fake.queue = encode_queue([JOB])
+        with self.assertRaisesRegex(ValueError, "policy disagree"):
+            read_snapshot(SETTINGS, fake)
+
+    def test_tampering_and_local_allowlist(self):
+        for field, value in (("artifact_id", "../other"), ("version", "../1.0"),
+                             ("record_sha256", "0" * 64), ("review_profile_id", "other"),
+                             ("source_url", "https://evil.example/x"),
+                             ("command", "arbitrary")):
+            with self.subTest(field=field):
+                changed = {**JOB, field: value}
+                changed["job_id"] = job_identity({k: v for k, v in changed.items() if k != "job_id"})
+                fake = Fake()
+                fake.queue = encode_queue([changed])
+                with self.assertRaises(ValueError):
+                    read_snapshot(SETTINGS, fake)
+                self.assertFalse(any("evil.example" in url or ".." in url for url in fake.calls))
+        fake = Fake()
+        fake.record += b" "
+        with self.assertRaisesRegex(ValueError, "record digest"):
+            read_snapshot(SETTINGS, fake)
+        with self.assertRaises(ValueError):
+            read_snapshot({**SETTINGS, "artifact_ids": ["other"]}, Fake())
+        with self.assertRaises(ValueError):
+            read_snapshot({**SETTINGS, "repository": "other/repo"}, Fake())
+
+    def test_canonical_and_size_limits(self):
+        fake = Fake()
+        fake.queue += b" "
+        with self.assertRaises(ValueError):
+            read_snapshot(SETTINGS, fake)
+        fake = Fake()
+        fake.record = b"x" * (64 * 1024 + 1)
+        with self.assertRaisesRegex(ValueError, "byte limit"):
+            read_snapshot(SETTINGS, fake)
+
+
+@unittest.skipUnless(os.name == "posix", "POSIX daemon state")
+class LedgerTests(unittest.TestCase):
+    def test_durable_reconciliation_and_fail_closed_stale(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "state"
+            ledger = SnapshotLedger(root, SETTINGS)
+            try:
+                self.assertEqual(poll_once(ledger, SETTINGS, 100, Fake()), "updated")
+                self.assertEqual(ledger.summary(100)["last_known_flagged"], 1)
+                self.assertEqual(poll_once(ledger, SETTINGS, 101, Fake()), "backoff")
+                self.assertEqual(ledger.summary(400)["snapshot_status"], "stale")
+                failing = Fake(commit=B, enabled=False)
+                failing.final_commit = A
+                self.assertEqual(poll_once(ledger, SETTINGS, 400, failing), "stale_error")
+                self.assertEqual(ledger.summary(400)["last_known_flagged"], 1)
+                self.assertFalse(ledger.summary(400)["execution_enabled"])
+                self.assertEqual(ledger.summary(400)["commit"], A)
+                self.assertEqual(poll_once(ledger, SETTINGS, 401, Fake()), "backoff")
+                self.assertEqual(poll_once(ledger, SETTINGS, 460, Fake(commit=B, enabled=False)), "updated")
+                self.assertEqual(ledger.summary(460)["last_known_flagged"], 0)
+                self.assertEqual(ledger.summary(460)["revoked"], 1)
+            finally:
+                ledger.close()
+            ledger = SnapshotLedger(root, SETTINGS)
+            try:
+                self.assertEqual(ledger.summary(461)["revoked"], 1)
+                self.assertEqual(poll_once(ledger, SETTINGS, 760, Fake()), "updated")
+                self.assertEqual(ledger.summary(760)["last_known_flagged"], 1)
+                self.assertEqual(ledger.summary(760)["revoked"], 0)
+                self.assertEqual(ledger.connection.execute("SELECT COUNT(*) FROM jobs").fetchone()[0], 1)
+                self.assertEqual(ledger.summary(759)["snapshot_status"], "stale")
+            finally:
+                ledger.close()
+
+    def test_single_process_and_reconfiguration(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "state"
+            ledger = SnapshotLedger(root, SETTINGS)
+            try:
+                with self.assertRaises(BlockingIOError):
+                    SnapshotLedger(root, SETTINGS)
+            finally:
+                ledger.close()
+            with self.assertRaisesRegex(ValueError, "allowlist changed"):
+                SnapshotLedger(root, {**SETTINGS, "artifact_ids": ["new"]})
+
+
+if __name__ == "__main__":
+    unittest.main()
