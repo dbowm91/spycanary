@@ -68,26 +68,46 @@ struct ComponentReport {
 
 fn u16_at(bytes: &[u8], at: usize, le: bool) -> Option<u16> {
     let v = bytes.get(at..at + 2)?.try_into().ok()?;
-    Some(if le { u16::from_le_bytes(v) } else { u16::from_be_bytes(v) })
+    Some(if le {
+        u16::from_le_bytes(v)
+    } else {
+        u16::from_be_bytes(v)
+    })
 }
 
 fn u32_at(bytes: &[u8], at: usize, le: bool) -> Option<u32> {
     let v = bytes.get(at..at + 4)?.try_into().ok()?;
-    Some(if le { u32::from_le_bytes(v) } else { u32::from_be_bytes(v) })
+    Some(if le {
+        u32::from_le_bytes(v)
+    } else {
+        u32::from_be_bytes(v)
+    })
 }
 
 fn u64_at(bytes: &[u8], at: usize, le: bool) -> Option<u64> {
     let v = bytes.get(at..at + 8)?.try_into().ok()?;
-    Some(if le { u64::from_le_bytes(v) } else { u64::from_be_bytes(v) })
+    Some(if le {
+        u64::from_le_bytes(v)
+    } else {
+        u64::from_be_bytes(v)
+    })
 }
 
-fn table_fits(input_len: usize, header: usize, at: u64, width: u16, count: u16, expected_width: u16) -> bool {
+fn table_fits(
+    input_len: usize,
+    header: usize,
+    at: u64,
+    width: u16,
+    count: u16,
+    expected_width: u16,
+) -> bool {
     if count == 0 {
         return at == 0;
     }
     at >= header as u64
         && width == expected_width
-        && at.checked_add(u64::from(width) * u64::from(count))
+        && at
+            .checked_add(u64::from(width) * u64::from(count))
             .is_some_and(|end| end <= input_len as u64)
 }
 
@@ -106,8 +126,24 @@ fn elf(bytes: &[u8]) -> Option<(&'static str, usize)> {
         return None;
     }
     let (kind, header, phoff, shoff, sizes, phwidth, shwidth) = match class {
-        1 => ("elf32", 52, u64::from(u32_at(bytes, 28, le)?), u64::from(u32_at(bytes, 32, le)?), 40, 32, 40),
-        2 => ("elf64", 64, u64_at(bytes, 32, le)?, u64_at(bytes, 40, le)?, 52, 56, 64),
+        1 => (
+            "elf32",
+            52,
+            u64::from(u32_at(bytes, 28, le)?),
+            u64::from(u32_at(bytes, 32, le)?),
+            40,
+            32,
+            40,
+        ),
+        2 => (
+            "elf64",
+            64,
+            u64_at(bytes, 32, le)?,
+            u64_at(bytes, 40, le)?,
+            52,
+            56,
+            64,
+        ),
         _ => return None,
     };
     let phnum = u16_at(bytes, sizes + 4, le)?;
@@ -115,8 +151,22 @@ fn elf(bytes: &[u8]) -> Option<(&'static str, usize)> {
     if u16_at(bytes, sizes, le)? as usize != header
         || (phnum == 0 && shnum == 0)
         || phnum == u16::MAX
-        || !table_fits(bytes.len(), header, phoff, u16_at(bytes, sizes + 2, le)?, phnum, phwidth)
-        || !table_fits(bytes.len(), header, shoff, u16_at(bytes, sizes + 6, le)?, shnum, shwidth)
+        || !table_fits(
+            bytes.len(),
+            header,
+            phoff,
+            u16_at(bytes, sizes + 2, le)?,
+            phnum,
+            phwidth,
+        )
+        || !table_fits(
+            bytes.len(),
+            header,
+            shoff,
+            u16_at(bytes, sizes + 6, le)?,
+            shnum,
+            shwidth,
+        )
     {
         return None;
     }
@@ -188,7 +238,8 @@ fn inspect(bytes: &[u8]) -> Result<ComponentReport, String> {
         }
         probes += 1;
         let offset = found.start();
-        if let Some((kind, length)) = header_candidate(found.pattern().as_usize(), &bytes[offset..]) {
+        if let Some((kind, length)) = header_candidate(found.pattern().as_usize(), &bytes[offset..])
+        {
             if headers.len() == MAX_EVIDENCE {
                 header_limit = true;
             } else {
@@ -260,7 +311,10 @@ pub(super) fn run(mut args: impl Iterator<Item = String>) -> Result<(), String> 
         return Err("component file size limit".into());
     }
     let file = fs::File::open(&path).map_err(|_| "component input unavailable")?;
-    if !file.metadata().is_ok_and(|m| m.is_file() && m.len() == meta.len()) {
+    if !file
+        .metadata()
+        .is_ok_and(|m| m.is_file() && m.len() == meta.len())
+    {
         return Err("changed component input".into());
     }
     let mut bytes = Vec::new();

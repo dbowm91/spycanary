@@ -124,7 +124,9 @@ fn independently_locates_unlabelled_component_headers() {
     assert_eq!(output["input_bytes"], carrier.len());
     assert_eq!(output["runtime_behavior"], "untested");
     assert_eq!(output["conclusion"], "static_review_leads_only");
-    assert!(!output.to_string().contains("unstructured public fixture wrapper"));
+    assert!(!output
+        .to_string()
+        .contains("unstructured public fixture wrapper"));
     let candidates = output["header_candidates"].as_array().unwrap();
     assert_eq!(candidates.len(), expected.len());
     for (candidate, (kind, offset, length, hash)) in candidates.iter().zip(expected) {
@@ -175,7 +177,7 @@ fn opaque_evidence_is_bounded_and_trailing_window_is_explicit() {
         assert_eq!(span["span"]["sha256"], sha(&window));
         assert_eq!(span["entropy_millibits"], 8000);
     }
-    let low = report(&root.file("not-opaque", &vec![0; 4096]));
+    let low = report(&root.file("not-opaque", &[0; 4096]));
     assert!(low["opaque_windows"].as_array().unwrap().is_empty());
 }
 
