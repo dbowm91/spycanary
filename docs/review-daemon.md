@@ -108,3 +108,10 @@ the lease; a stalled network thread retains its slot until it exits, preventing
 additional fetch threads. This does not yet connect archive preparation,
 scanner/export/validation or model execution to that seam. No CLI enables it
 and no result is accepted on its behalf.
+
+The archive-copy and USTAR extraction phases also accept an internal owner
+checkpoint. They check before copying or reading each bounded chunk and at
+completion, retain the exact archive digest and extraction limits, and remove
+only the outputs they created on failure or revocation. A partially prepared
+archive is not handed to the scanner. The supervisor can supply the checkpoint
+when integrating these phases; the existing fixture CLI does not yet do so.

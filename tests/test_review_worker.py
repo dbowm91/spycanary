@@ -17,7 +17,7 @@ sys.path.insert(0,str(ROOT/"pipeline"))
 from public_audit import project,validate_record,write_data
 from discover_npm import canonical
 from review_queue import compile_queue,validate_queue,encode_queue,job_identity
-from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture
+from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture,prepare_verified_members
 from review_daemon import SnapshotLedger
 
 PROFILE="owner-local-review-v1"
@@ -43,6 +43,77 @@ def fixture(root):
     policy={"schema_version":1,"enabled":True,"review_profile_id":PROFILE,"artifact_ids":[ARTIFACT],"records":[{"artifact_id":ARTIFACT,"version":"1.0.0","record_sha256":hashlib.sha256(canonical(row)).hexdigest()}]}
     queue=compile_queue(data,policy)
     return data,policy,queue,archive
+
+
+@unittest.skipUnless(os.name=="posix","POSIX fixture worker")
+class ArchiveCheckpointTests(unittest.TestCase):
+    def test_copy_and_extract_checkpoints_cleanup_and_limits(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            archive=root/"source.tgz"
+            payload=b"".join(hashlib.sha256(str(i).encode()).digest() for i in range(8192))
+            with tarfile.open(archive,"w:gz",format=tarfile.USTAR_FORMAT) as t:
+                item=tarfile.TarInfo("package/item");item.size=len(payload)
+                t.addfile(item,io.BytesIO(payload))
+            raw=archive.read_bytes()
+            self.assertGreater(len(raw),65536)
+            job={"archive_sha256":hashlib.sha256(raw).hexdigest(),
+                 "registry_integrity":"sha512-"+base64.b64encode(hashlib.sha512(raw).digest()).decode()}
+            private=root/"private";private.mkdir()
+            copied=private/"release.tgz";member=private/"members/package/item"
+            partial=[]
+            def revoke_copy():
+                if copied.exists() and copied.stat().st_size:
+                    partial.append(copied.stat().st_size)
+                    return False
+                return True
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                prepare_verified_members(job,archive,private,revoke_copy)
+            self.assertTrue(0<partial[0]<len(raw))
+            self.assertEqual(list(private.iterdir()),[])
+            partial.clear()
+            def revoke_extract():
+                if member.exists() and member.stat().st_size:
+                    partial.append(member.stat().st_size)
+                    return False
+                return True
+            with self.assertRaisesRegex(ValueError,"reservation revoked"):
+                prepare_verified_members(job,archive,private,revoke_extract)
+            self.assertTrue(0<partial[0]<len(payload))
+            self.assertEqual(list(private.iterdir()),[])
+            with patch("review_worker.MAX_ARCHIVE",65536):
+                with self.assertRaisesRegex(ValueError,"archive byte limit"):
+                    prepare_verified_members(job,archive,private,lambda:True)
+            self.assertEqual(list(private.iterdir()),[])
+            with patch("audit_allowlist.MAX_TOTAL",65536):
+                with self.assertRaisesRegex(ValueError,"decompressed tar payload limit"):
+                    prepare_verified_members(job,archive,private,lambda:True)
+            self.assertEqual(list(private.iterdir()),[])
+            with self.assertRaisesRegex(ValueError,"integrity mismatch"):
+                prepare_verified_members({**job,"archive_sha256":"0"*64},archive,private)
+            self.assertEqual(list(private.iterdir()),[])
+            result,tree=prepare_verified_members(job,archive,private,lambda:True)
+            self.assertEqual(result.read_bytes(),raw)
+            self.assertEqual((tree/"package/item").read_bytes(),payload)
+
+    def test_existing_destinations_are_not_removed(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root=Path(temp).resolve()
+            archive=root/"source";archive.write_bytes(b"source")
+            private=root/"private";private.mkdir()
+            copied=private/"release.tgz";copied.write_bytes(b"existing")
+            with self.assertRaises(FileExistsError):
+                prepare_verified_members({},archive,private)
+            self.assertEqual(copied.read_bytes(),b"existing")
+            copied.unlink()
+            members=private/"members";members.mkdir()
+            existing=members/"existing";existing.write_bytes(b"preserve")
+            job={"archive_sha256":hashlib.sha256(b"source").hexdigest(),
+                 "registry_integrity":"sha512-"+base64.b64encode(hashlib.sha512(b"source").digest()).decode()}
+            with self.assertRaises(FileExistsError):
+                prepare_verified_members(job,archive,private)
+            self.assertFalse(copied.exists())
+            self.assertEqual(existing.read_bytes(),b"preserve")
 
 
 @unittest.skipUnless(os.name=="posix","POSIX fixture worker")
