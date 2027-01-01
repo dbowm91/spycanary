@@ -96,7 +96,9 @@ fn ident<'a>(node: Node<'_>, input: &'a str) -> Result<&'a str> {
     let value = text(node, input)?;
     if value.is_empty()
         || value.len() > 128
-        || !value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
+        || !value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'$')
     {
         return Err(Stop::Unsupported);
     }
@@ -159,8 +161,10 @@ impl<'a> Model<'a> {
     fn import(&mut self, node: Node<'_>) -> Result<()> {
         let module = module(literal(field(node, "source")?, self.input)?)?;
         let children = named(node);
-        if children.len() != 2 || children[0].kind() != "import_clause"
-            || children[1].kind() != "string" {
+        if children.len() != 2
+            || children[0].kind() != "import_clause"
+            || children[1].kind() != "string"
+        {
             return Err(Stop::Unsupported);
         }
         let clause = exact_child(children[0])?;
@@ -179,7 +183,10 @@ impl<'a> Model<'a> {
                         return Err(Stop::Unsupported);
                     }
                     let imported_name = ident(imported, self.input)?;
-                    let name = ident(spec.child_by_field_name("alias").unwrap_or(imported), self.input)?;
+                    let name = ident(
+                        spec.child_by_field_name("alias").unwrap_or(imported),
+                        self.input,
+                    )?;
                     let value = member(Value::Module(module), imported_name, spec)?;
                     self.bind(name, value)?;
                 }
@@ -194,8 +201,15 @@ impl<'a> Model<'a> {
             return Err(Stop::Limit);
         }
         match node.kind() {
-            "identifier" => self.bindings.get(ident(node, self.input)?).copied().ok_or(Stop::Unsupported),
-            "string" => { literal(node, self.input)?; Ok(Value::Plain) }
+            "identifier" => self
+                .bindings
+                .get(ident(node, self.input)?)
+                .copied()
+                .ok_or(Stop::Unsupported),
+            "string" => {
+                literal(node, self.input)?;
+                Ok(Value::Plain)
+            }
             "member_expression" | "subscript_expression" => {
                 if node.child_by_field_name("optional_chain").is_some() {
                     return Err(Stop::Unsupported);
@@ -252,7 +266,8 @@ impl<'a> Model<'a> {
     }
     fn sink(&mut self, node: Node<'_>) -> Result<()> {
         let call = exact_child(node)?;
-        if call.kind() != "call_expression" || call.child_by_field_name("optional_chain").is_some() {
+        if call.kind() != "call_expression" || call.child_by_field_name("optional_chain").is_some()
+        {
             return Err(Stop::Unsupported);
         }
         if !matches!(self.value(field(call, "function")?, 0)?, Value::Fetch) {
@@ -315,8 +330,10 @@ fn bounded_tree(root: Node<'_>) -> Result<()> {
     let mut nodes = 0;
     while let Some((node, depth)) = stack.pop() {
         nodes += 1;
-        if depth > MAX_DEPTH || nodes > MAX_NODES
-            || node.child_count() > MAX_NODES.saturating_sub(nodes + stack.len()) {
+        if depth > MAX_DEPTH
+            || nodes > MAX_NODES
+            || node.child_count() > MAX_NODES.saturating_sub(nodes + stack.len())
+        {
             return Err(Stop::Limit);
         }
         let mut cursor = node.walk();
@@ -331,7 +348,9 @@ fn analyze(input: &[u8]) -> Result<Vec<Lead>> {
     }
     let input = std::str::from_utf8(input).map_err(|_| Stop::Parse)?;
     let mut parser = Parser::new();
-    parser.set_language(&tree_sitter_javascript::LANGUAGE.into()).map_err(|_| Stop::Unavailable)?;
+    parser
+        .set_language(&tree_sitter_javascript::LANGUAGE.into())
+        .map_err(|_| Stop::Unavailable)?;
     let start = Instant::now();
     let mut calls = 0usize;
     let mut progress = |_: &tree_sitter::ParseState| {
@@ -342,17 +361,24 @@ fn analyze(input: &[u8]) -> Result<Vec<Lead>> {
             ControlFlow::Continue(())
         }
     };
-    let tree = parser.parse_with_options(
-        &mut |offset, _| input.as_bytes().get(offset..).unwrap_or_default(),
-        None,
-        Some(ParseOptions::new().progress_callback(&mut progress)),
-    ).ok_or(Stop::Limit)?;
+    let tree = parser
+        .parse_with_options(
+            &mut |offset, _| input.as_bytes().get(offset..).unwrap_or_default(),
+            None,
+            Some(ParseOptions::new().progress_callback(&mut progress)),
+        )
+        .ok_or(Stop::Limit)?;
     let root = tree.root_node();
     bounded_tree(root)?;
     if root.kind() != "program" || root.has_error() {
         return Err(Stop::Parse);
     }
-    let mut model = Model { input, bindings: BTreeMap::new(), leads: Vec::new(), steps: 0 };
+    let mut model = Model {
+        input,
+        bindings: BTreeMap::new(),
+        leads: Vec::new(),
+        steps: 0,
+    };
     for node in named(root) {
         match node.kind() {
             "import_statement" => model.import(node)?,
@@ -367,17 +393,24 @@ fn enforced_limits() -> bool {
     if !cfg!(target_os = "linux") {
         return false;
     }
-    let Ok(limits) = std::fs::read_to_string("/proc/self/limits") else { return false; };
+    let Ok(limits) = std::fs::read_to_string("/proc/self/limits") else {
+        return false;
+    };
     [
         ("Max address space", ADDRESS_LIMIT),
         ("Max cpu time", CPU_LIMIT),
         ("Max file size", OUTPUT_LIMIT),
         ("Max core file size", "0"),
-    ].into_iter().all(|(name, expected)| {
-        limits.lines().find_map(|line| line.strip_prefix(name)).is_some_and(|tail| {
-            let mut fields = tail.split_ascii_whitespace();
-            fields.next() == Some(expected) && fields.next() == Some(expected)
-        })
+    ]
+    .into_iter()
+    .all(|(name, expected)| {
+        limits
+            .lines()
+            .find_map(|line| line.strip_prefix(name))
+            .is_some_and(|tail| {
+                let mut fields = tail.split_ascii_whitespace();
+                fields.next() == Some(expected) && fields.next() == Some(expected)
+            })
     })
 }
 fn main() {
@@ -385,7 +418,11 @@ fn main() {
         Err(Stop::Unavailable)
     } else {
         let mut input = Vec::new();
-        if io::stdin().take((MAX_INPUT + 1) as u64).read_to_end(&mut input).is_err() {
+        if io::stdin()
+            .take((MAX_INPUT + 1) as u64)
+            .read_to_end(&mut input)
+            .is_err()
+        {
             Err(Stop::Unavailable)
         } else {
             analyze(&input)
@@ -394,10 +431,16 @@ fn main() {
     match result {
         Err(stop) => println!("{{\"status\":\"{}\",\"leads\":[]}}", stop.label()),
         Ok(leads) => {
-            let status = if leads.is_empty() { "no_lead_in_subset" } else { "candidate_flow" };
+            let status = if leads.is_empty() {
+                "no_lead_in_subset"
+            } else {
+                "candidate_flow"
+            };
             print!("{{\"status\":\"{status}\",\"leads\":[");
             for (i, lead) in leads.iter().enumerate() {
-                if i > 0 { print!(","); }
+                if i > 0 {
+                    print!(",");
+                }
                 print!("{{\"source\":\"{}\",\"source_start\":{},\"source_end\":{},\"sink_start\":{},\"sink_end\":{}}}",
                     lead.source.kind.label(),lead.source.start,lead.source.end,lead.sink_start,lead.sink_end);
             }
