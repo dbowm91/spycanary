@@ -1,0 +1,79 @@
+name: Isolated synthetic same-artifact joint witness
+on:
+  pull_request:
+    paths:
+      - 'tests/structural-joint/**'
+      - 'tests/test_structural_joint.py'
+      - 'tests/structural-flow/**'
+      - 'tests/structural-capture/capture.py'
+      - 'docs/structural-joint.md'
+      - '.github/workflows/structural-joint.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/structural-joint/**'
+      - 'tests/test_structural_joint.py'
+      - 'tests/structural-flow/**'
+      - 'tests/structural-capture/capture.py'
+      - 'docs/structural-joint.md'
+      - '.github/workflows/structural-joint.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build only the fixed first-party source
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d)"
+          trap 'rm -rf "$context"' EXIT
+          cp tests/structural-joint/{Dockerfile,joint_capture.py,joint_compare.py} "$context/"
+          cp tests/structural-flow/{subject.c,flow_capture.py} "$context/"
+          cp tests/structural-capture/capture.py "$context/"
+          docker pull python@sha256:60085124ee6bb2aa2597139f73c6c0715bba533b0ac3868420010ea099cae30a
+          docker build --network none --pull=false --tag spycanary-synthetic-joint "$context"
+      - name: Independently verify isolation and run fixed subjects
+        run: |
+          set -euo pipefail
+          image="$(docker image inspect spycanary-synthetic-joint --format '{{.Id}}')"
+          cid="$(docker create --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges=true --pids-limit 32 \
+            --memory 128m --memory-swap 128m --cpus 1 --user 65532:65532 \
+            --ulimit nofile=64:64 --log-driver none \
+            --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+            spycanary-synthetic-joint)"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker inspect "$cid" | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)[0]
+          config = doc["HostConfig"]
+          assert doc["Image"] == sys.argv[1]
+          assert config["NetworkMode"] == "none" and config["ReadonlyRootfs"]
+          assert config["CapDrop"] == ["ALL"] and not config["CapAdd"]
+          assert config["SecurityOpt"] == ["no-new-privileges=true"]
+          assert not config["Privileged"] and not config["Binds"] and not config["Devices"]
+          assert not config["PortBindings"] and not config["PublishAllPorts"]
+          assert config["PidMode"] != "host" and config["IpcMode"] != "host"
+          assert config["PidsLimit"] == 32 and config["Memory"] == config["MemorySwap"] == 128 * 1024 * 1024
+          assert config["NanoCpus"] == 1000000000
+          assert config["Ulimits"] == [{"Name": "nofile", "Hard": 64, "Soft": 64}]
+          assert config["LogConfig"]["Type"] == "none"
+          assert doc["Config"]["User"] == "65532:65532"
+          assert doc["Config"]["Entrypoint"] == ["/usr/local/bin/python3", "-I", "-B", "/opt/structural/joint_capture.py"]
+          assert not doc["Args"] or doc["Args"] == ["-I", "-B", "/opt/structural/joint_capture.py"]
+          assert set(config["Tmpfs"]) == {"/tmp"}
+          assert all(m["Type"] == "tmpfs" and m["Destination"] == "/tmp" for m in doc["Mounts"])
+          print("container isolation configuration verified")
+          ' "$image"
+          record="$(mktemp)"
+          trap 'docker rm -f "$cid" >/dev/null; rm -f "$record"' EXIT
+          timeout 60s docker start -a "$cid" | head -c 16385 > "$record"
+          test "$(docker wait "$cid")" = 0
+          python3 tests/structural-joint/joint_compare.py < "$record"
+      - name: Check negative comparability controls
+        run: python3 -m unittest discover -s tests -p test_structural_joint.py -v
