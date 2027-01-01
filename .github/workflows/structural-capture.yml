@@ -1,0 +1,57 @@
+name: Isolated synthetic ELF import capture
+on:
+  pull_request:
+    paths:
+      - 'tests/structural-capture/**'
+      - '.github/workflows/structural-capture.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/structural-capture/**'
+      - '.github/workflows/structural-capture.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build fixed first-party fixture only
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d)"
+          trap 'rm -rf "$context"' EXIT
+          cp tests/structural-capture/{Dockerfile,baseline.c,candidate.c,capture.py} "$context/"
+          docker pull python@sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d
+          docker build --network none --pull=false --tag spycanary-synthetic-structural "$context"
+      - name: Verify containment and inspect imports without executing subjects
+        run: |
+          set -euo pipefail
+          cid="$(docker create --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges=true --pids-limit 32 \
+            --memory 128m --cpus 1 --user 65532:65532 \
+            --ulimit nofile=64:64 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+            spycanary-synthetic-structural)"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker inspect "$cid" | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)[0]
+          config = doc["HostConfig"]
+          assert config["NetworkMode"] == "none" and config["ReadonlyRootfs"]
+          assert config["CapDrop"] == ["ALL"] and not config["CapAdd"]
+          assert config["SecurityOpt"] == ["no-new-privileges=true"]
+          assert not config["Privileged"] and not config["Binds"] and not config["Devices"]
+          assert not config["PortBindings"] and not config["PublishAllPorts"]
+          assert config["PidMode"] != "host" and config["IpcMode"] != "host"
+          assert config["PidsLimit"] == 32 and config["Memory"] == 128 * 1024 * 1024
+          assert config["NanoCpus"] == 1000000000
+          assert doc["Config"]["User"] == "65532:65532"
+          assert set(config["Tmpfs"]) == {"/tmp"}
+          assert all(m["Type"] == "tmpfs" and m["Destination"] == "/tmp" for m in doc["Mounts"])
+          print("container isolation configuration verified")
+          '
+          timeout 60s docker start -a "$cid"
+          test "$(docker wait "$cid")" = 0
