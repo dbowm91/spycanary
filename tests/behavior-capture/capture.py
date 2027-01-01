@@ -66,6 +66,21 @@ def trace_failure(stderr, return_code, trace_exists):
     return CaptureFailure("trace_or_subject_nonzero", "trace_execution", return_code)
 
 
+def connection_failure_code(call):
+    # Fixed categorical flags only; never expose raw sockaddr or trace text.
+    family = "ipv4" if "sa_family=AF_INET," in call else (
+        "ipv6" if "sa_family=AF_INET6," in call else (
+            "unix" if "sa_family=AF_UNIX," in call else "other"))
+    port = "localport" if "sin_port=htons(24680)" in call else (
+        "deniedport" if "sin_port=htons(9)" in call else "otherport")
+    address = "localaddr" if 'inet_addr("127.0.0.1")' in call else (
+        "deniedaddr" if 'inet_addr("192.0.2.1")' in call else "otheraddr")
+    outcome = "zero" if re.search(r"=\s*0\s*$", call) else (
+        "denied" if re.search(r"=\s*-1 (?:ENETUNREACH|EHOSTUNREACH|EACCES|EPERM)\b", call) else (
+            "inprogress" if re.search(r"=\s*-1 EINPROGRESS\b", call) else "otherresult"))
+    return "_".join(("unclassified_connection", family, port, address, outcome))
+
+
 def trace_events(raw):
     if not 0 < len(raw) <= MAX_TRACE:
         raise CaptureFailure("trace_bound")
@@ -135,7 +150,7 @@ def trace_events(raw):
             elif nonlocal_ and re.search(r"\)\s+=\s+-1 (?:ENETUNREACH|EHOSTUNREACH|EACCES|EPERM)\b", call):
                 emit("connect", pid, endpoint="nonlocal_denied", outcome="denied")
             else:
-                raise CaptureFailure("unclassified_connection")
+                raise CaptureFailure(connection_failure_code(call))
         elif call.startswith("sendto("):
             sent = re.search(r"\)\s+=\s+(\d+)$", call)
             if pid not in live or not sent:
@@ -164,6 +179,9 @@ def parser_self_test():
         b"strace: ptrace(PTRACE_TRACEME): Operation not permitted", 1, False))
     assert failure["code"] == "ptrace_policy_denied" and failure["return_code"] == 1
     assert trace_failure(b"some private message", 2, True).code == "trace_or_subject_nonzero"
+    code = connection_failure_code('connect(3, {sa_family=AF_INET, sin_port=htons(24680), sin_addr=inet_addr("private-address")}, 16) = 0')
+    assert code == "unclassified_connection_ipv4_localport_otheraddr_zero"
+    assert "private-address" not in code
     for malformed in (
         raw.replace(b"+++ exited with 0 +++", b"+++ exited with 1 +++"),
         raw.replace(b"127.0.0.1", b"127.0.0.2"),
