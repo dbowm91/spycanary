@@ -1,0 +1,6 @@
+{
+  "amendment_utc": "2027-01-01T19:44:51.932122+00:00",
+  "source_expectations_frozen_sha256": "b7a9ececb512cbbd9dd1e83fde6ad222fd782cb5053113811993f2dff1e7ab00",
+  "reason": "Parent clarified conventional PLT: explicit -fcf-protection=none; no source/expected outcome change.",
+  "amended_build_recipe_sha256": "29f497b52cb5a6a58e6363992da6d49540c82690f6625f8b4430a14f8ee15b02"
+}

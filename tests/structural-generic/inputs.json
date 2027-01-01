@@ -1,0 +1,62 @@
+{
+  "subjects": {
+    "r1_left": [
+      "r1_left"
+    ],
+    "r1_right": [
+      "r1_right"
+    ],
+    "r2_left": [
+      "r2_left"
+    ],
+    "r2_right": [
+      "r2_right"
+    ],
+    "r3": [
+      "r3"
+    ],
+    "r4": [
+      "r4"
+    ],
+    "r5": [
+      "r5_main",
+      "r5_a",
+      "r5_b"
+    ],
+    "r6": [
+      "r1_left"
+    ]
+  },
+  "cases": [
+    {
+      "id": "r1",
+      "baseline": "r1_left",
+      "candidate": "r1_right"
+    },
+    {
+      "id": "r2",
+      "baseline": "r2_left",
+      "candidate": "r2_right"
+    },
+    {
+      "id": "r3",
+      "baseline": "r1_left",
+      "candidate": "r3"
+    },
+    {
+      "id": "r4",
+      "baseline": "r1_left",
+      "candidate": "r4"
+    },
+    {
+      "id": "r5",
+      "baseline": "r1_left",
+      "candidate": "r5"
+    },
+    {
+      "id": "r6",
+      "baseline": "r1_left",
+      "candidate": "r6"
+    }
+  ]
+}
