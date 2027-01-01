@@ -138,3 +138,46 @@ receipt bytes. Only validated synthetic fixture receipts are retained; this
 does not enable local models, arbitrary commands, public reporting or a new
 execution CLI. It does not guarantee interruption of a stalled filesystem
 system call; checkpoints execute between bounded operations.
+
+## Disabled mcode contract rehearsal
+
+The internal `review_mcode` module builds an immutable local invocation plan,
+but has no harness executor and is not reachable from a worker CLI or queue.
+It requires an explicitly approved absolute executable, CLI model selector and
+separately expected result provider/model identity (these need not use the
+same naming convention). Only the fixed checked-in schema is accepted; its
+bytes are pinned. Private owner-only physical working and data directories
+must be distinct, and the working directory must initially be empty. These
+checks are configuration hygiene, not a sandbox or race-free file authority.
+No actual local profile or credentials are shipped.
+
+Before building the prompt the Rust offline validator must accept the exact
+canonical packet, using an empty triage result for preflight. The prompt
+contains fixed no-tools instructions and only that packet. The plan uses
+the documented headless stdin and JSON interface, fixed smart permission
+policy, advisor disabled, no PTC, 10-minute limit and 12-step limit. No
+caller-supplied arguments, attachments or session reuse are supported.
+The data-directory path is retained for a future isolated broker; the
+module does not set environment variables or launch a process.
+
+Supplied synthetic completion bytes must fit within 32 KiB and give exactly
+the recognized version-1 result shape, zero process exit code, succeeded
+status, explicit matching provider/model identities and bounded duration.
+The nested final answer must fit within 16 KiB. Duplicate keys, unknown
+fields, invalid JSON, mismatched identity or runtime conclusions fail closed.
+The Rust validator then checks the exact packet/result and evidence references
+again. Only its structural-validation receipt is returned. Raw output and
+error details are not logged or retained by this adapter. Failed ownership
+checkpoints prevent preparation or acceptance. This does not prove
+cancellation of a real model process: none can be started.
+
+Synthetic fixture tests exercise the actual export/validate CLI, a fake
+completion, identity and malformed-output refusal, and checkpoint revocation.
+The command grammar is based on the official [headless interface](https://code.minimax.io/docs/cli/automation)
+and [permission and data-directory guidance](https://code.minimax.io/docs/cli/security).
+The `smart` policy is not a no-tools mode; the prompt is not containment.
+A separate reviewed OS confinement and credential/inference transport design,
+an exact installed-version integration check, bounded process supervision,
+and reservation/receipt integration are required before any real harness can
+be enabled. The private local result is not a public finding or authorization
+to publish.
