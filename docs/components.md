@@ -59,6 +59,10 @@ validated leads were omitted. A false flag says only that this particular
 profile did not exceed its stated limit. Missing leads do not imply absence of
 embedded code or privacy-invasive behavior.
 
+For separately validated embedded gzip members (including recursively decoded
+payloads and bounded source-flow inspection), see [embedded gzip discovery](embedded-gzip.md).
+That tool remains separate from this structural header profile.
+
 Keep the report private. This local diagnostic does not change the scheduled
 public static scanner, its ruleset, canonical report, dashboard history,
 review queue or publication flow. A later investigation can use the exact
