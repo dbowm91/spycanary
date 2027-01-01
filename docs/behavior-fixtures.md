@@ -105,3 +105,6 @@ about unknown binaries. The offline normalizer retains its original
 the separate witness describes actual capture only for these fixed
 synthetic scenarios. It does not satisfy the separate disposable VM gate
 for running unknown artifacts.
+
+For offline aggregate comparisons of two declared synthetic release fixtures
+under one local policy, see [behavior comparison](behavior-comparison.md).
