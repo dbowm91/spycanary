@@ -1,4 +1,5 @@
 import base64
+from datetime import datetime, timezone
 import hashlib
 import io
 import json
@@ -236,6 +237,86 @@ class Tests(unittest.TestCase):
             with patch("review_daemon.prepare_fixture",side_effect=AssertionError("must not rerun")):
                 self.assertFalse(snapshot.complete_fixture(lease,self.archive,SCANNER,401))
         finally:
+            snapshot.close()
+
+    def test_scheduled_supervisor_refuses_clock_regression_before_claim(self):
+        start=int(datetime(2027,1,4,tzinfo=timezone.utc).timestamp())
+        schedule={"timezone":"UTC","windows":[
+            {"days":["mon"],"start":"00:01","end":"00:02"}]}
+        job=self.jobs[0]
+        args=(job["job_id"],"fixture-model-v1","1"*64,"2"*64)
+        snapshot=SnapshotLedger(self.root/"scheduled-clock-regression",SETTINGS,schedule=schedule)
+        def no_fetch(*unused):
+            raise AssertionError("fresh local snapshot must not fetch")
+        refresh=SnapshotRefresh(snapshot,SETTINGS,no_fetch)
+        ticks=iter((start+70,start+69))
+        try:
+            snapshot.reconcile("a"*40,[job],start+50)
+            with patch.object(snapshot,"complete_fixture",side_effect=AssertionError("must not run")):
+                self.assertFalse(run_supervised_fixture(
+                    refresh,*args,self.archive,SCANNER,lambda:next(ticks)))
+            self.assertEqual(snapshot.connection.execute(
+                "SELECT COUNT(*) FROM execution_leases").fetchone()[0],0)
+            self.assertIsNone(refresh.worker)
+        finally:
+            if refresh.worker:
+                refresh.worker.join(5)
+            snapshot.close()
+
+    def test_supervised_fixture_admits_only_inside_window_and_finishes_after_close(self):
+        start=int(datetime(2027,1,4,tzinfo=timezone.utc).timestamp())
+        schedule={"timezone":"UTC","windows":[
+            {"days":["mon"],"start":"00:01","end":"00:02"},
+            {"days":["mon"],"start":"00:03","end":"00:04"}]}
+        job=self.jobs[0]
+        args=(job["job_id"],"fixture-model-v1","1"*64,"2"*64)
+        snapshot=SnapshotLedger(self.root/"scheduled-supervisor",SETTINGS,schedule=schedule)
+        ticks=[start+58]
+        calls=[]
+
+        def no_fetch(*unused):
+            raise AssertionError("fresh local snapshot must not fetch")
+
+        refresh=SnapshotRefresh(snapshot,SETTINGS,no_fetch)
+        original_step=refresh.step
+        original_archive=review_worker.prepare_verified_members
+
+        def step(now):
+            result=original_step(now)
+            if now==start+59:
+                ticks[0]=start+60
+            return result
+
+        def archive(*a,**kw):
+            calls.append("archive")
+            ticks[0]=start+120
+            return original_archive(*a,**kw)
+
+        try:
+            snapshot.reconcile("a"*40,[job],start+50)
+            with patch.object(refresh,"step",side_effect=step), \
+                 patch("review_worker.prepare_verified_members",side_effect=archive):
+                self.assertFalse(run_supervised_fixture(
+                    refresh,*args,self.archive,SCANNER,lambda:ticks[0]))
+                self.assertEqual(calls,[])
+                self.assertEqual(snapshot.connection.execute(
+                    "SELECT COUNT(*) FROM execution_leases").fetchone()[0],0)
+                ticks[0]=start+59
+                self.assertTrue(run_supervised_fixture(
+                    refresh,*args,self.archive,SCANNER,lambda:ticks[0]))
+            self.assertEqual(calls,["archive"])
+            self.assertEqual(ticks[0],start+120)
+            receipt=snapshot.connection.execute("SELECT receipt FROM fixture_receipts").fetchone()[0]
+            self.assertEqual(json.loads(receipt)["report_sha256"],job["report_sha256"])
+            self.assertEqual(snapshot.connection.execute(
+                "SELECT attempts,nonce FROM execution_leases").fetchall(),[(1,None)])
+            self.assertIsNone(snapshot.claim_fixture(*args,start+180))
+            self.assertEqual(snapshot.connection.execute(
+                "SELECT attempts,nonce FROM execution_leases").fetchall(),[(1,None)])
+            self.assertIsNone(refresh.worker)
+        finally:
+            if refresh.worker:
+                refresh.worker.join(5)
             snapshot.close()
 
     def test_supervised_fixture_refreshes_archive_and_fences_scanner(self):

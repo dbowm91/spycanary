@@ -1,8 +1,8 @@
 # Preferred local review admission windows
 
-This is a pure scheduling policy, not a running review service or CLI
-configuration. It intentionally does not read queue records, claim leases,
-run models or contact a provider.
+This is a local scheduling policy and an internal synthetic reservation
+gate, not a running review service or CLI configuration. The policy itself
+never reads queue records, claims leases, runs models or contacts a provider.
 
 A local operator can construct the policy from:
 
@@ -37,10 +37,27 @@ operator authority. A positive decision merely allows checking existing
 queue eligibility, retry/backoff, revocation, and single-slot lease
 constraints; it cannot override those constraints.
 
-Future integration must check this gate before attempting a normal
-claim. A deferred job consumes no attempt, reservation or idle-slot probe.
-Normal admission pauses outside preferred windows, but an already
-admitted job is not cancelled simply because the window closes. Existing
-revocation, lease/expiry and cancellation fences remain authoritative.
-This change does not wire the policy into the existing worker or alter
-its behavior. No provider's off-peak hours are assumed.
+The internal `SnapshotLedger(root, settings, schedule=local_policy)` parses
+the separate local policy once, before opening state. Omitting the keyword
+or specifying empty windows keeps the existing always-eligible behavior.
+This does not add a field to the public queue, local allowlist file or
+poll-only CLI. The local caller can explicitly request
+`operator_override=True` for a claim only if the schedule permits it.
+No queue metadata, priority or job flag can override the gate.
+
+The synthetic reservation entry point evaluates the policy immediately
+before its database claim transaction. A declined claim does not insert a
+row, consume an attempt, expire or renew a lease, or check for an idle slot.
+The supervised fixture samples the local clock again after refresh and
+before claiming when windows are configured; a backwards movement between
+those observations defers the claim. Refresh/reconciliation,
+revocation, heartbeat, cancellation, absolute deadline, retry/backoff and
+single-slot rules are unchanged. An already-admitted fixture can finish
+after the window closes; it is not cancelled merely because of that close.
+A changed schedule on restart does not change execution identity or reset
+an existing attempt count or receipt. The legacy offline fixture worker
+and poll-only CLI are unchanged; no real model execution is enabled.
+
+Tests use real SQLite state and a controlled clock, including the real
+synthetic archive/packet/validator path crossing the exclusive window end.
+No provider's off-peak hours are assumed.
