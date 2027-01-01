@@ -1,0 +1,35 @@
+name: Bounded JS static flow synthetic fixture
+on:
+  pull_request:
+    paths:
+      - 'tests/js-flow/**'
+      - 'docs/js-flow-fixture.md'
+      - '.github/workflows/js-flow-fixture.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/js-flow/**'
+      - 'docs/js-flow-fixture.md'
+      - '.github/workflows/js-flow-fixture.yml'
+permissions:
+  contents: read
+jobs:
+  linux-fixture:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@6bed0761d98439e5a578e2877258200ad565ba87
+        with:
+          toolchain: '1.89.0'
+          components: rustfmt, clippy
+      - name: Build exact non-shipping parser fixture
+        run: cargo build --release --locked --manifest-path tests/js-flow/Cargo.toml --target-dir tests/js-flow/target
+      - name: Qualify hard process caps and fixed source-flow cases
+        run: python3 tests/js-flow/qualify.py
+      - name: Format and lint isolated crate
+        run: |
+          cargo fmt --manifest-path tests/js-flow/Cargo.toml --check
+          cargo clippy --release --locked --manifest-path tests/js-flow/Cargo.toml --target-dir tests/js-flow/target -- -D warnings
