@@ -1,0 +1,66 @@
+{
+  "actual_private_write": {
+    "changed_file_delta": {
+      "synthetic_private_file": 1
+    },
+    "count_delta": {
+      "file_open:synthetic_private_file:write:opened": 1,
+      "file_write:synthetic_private_file:succeeded": 1,
+      "file_write_bytes:synthetic_private_file": 2,
+      "open_truncate:synthetic_private_file:opened": 1
+    },
+    "policy_deviation_delta": {
+      "file_open:synthetic_private_file:write:opened": 1,
+      "file_write:synthetic_private_file:succeeded": 1,
+      "file_write_bytes:synthetic_private_file": 2,
+      "open_truncate:synthetic_private_file:opened": 1
+    },
+    "status": "complete"
+  },
+  "denied_open": {
+    "changed_file_delta": {},
+    "count_delta": {
+      "file_open:synthetic_private_file:write:denied": 1,
+      "open_truncate:synthetic_private_file:denied": 1
+    },
+    "policy_deviation_delta": {
+      "file_open:synthetic_private_file:write:denied": 1,
+      "open_truncate:synthetic_private_file:denied": 1
+    },
+    "status": "complete"
+  },
+  "intent_only": {
+    "changed_file_delta": {},
+    "count_delta": {
+      "file_open:synthetic_private_file:write:opened": 1
+    },
+    "policy_deviation_delta": {
+      "file_open:synthetic_private_file:write:opened": 1
+    },
+    "status": "complete"
+  },
+  "same_behavior": {
+    "changed_file_delta": {},
+    "count_delta": {},
+    "policy_deviation_delta": {},
+    "status": "complete"
+  },
+  "unsupported_descriptor": {
+    "changed_file_delta": null,
+    "count_delta": null,
+    "policy_deviation_delta": null,
+    "status": "incomplete_or_refused"
+  },
+  "zero_bytes": {
+    "changed_file_delta": {},
+    "count_delta": {
+      "file_open:synthetic_private_file:write:opened": 1,
+      "file_write:synthetic_private_file:succeeded": 1
+    },
+    "policy_deviation_delta": {
+      "file_open:synthetic_private_file:write:opened": 1,
+      "file_write:synthetic_private_file:succeeded": 1
+    },
+    "status": "complete"
+  }
+}

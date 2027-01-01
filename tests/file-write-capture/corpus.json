@@ -1,0 +1,54 @@
+{
+  "pairs": [
+    {
+      "baseline": "project_baseline",
+      "candidate": "project_refactor",
+      "id": "same_behavior"
+    },
+    {
+      "baseline": "project_baseline",
+      "candidate": "private_write",
+      "id": "actual_private_write"
+    },
+    {
+      "baseline": "project_baseline",
+      "candidate": "private_intent",
+      "id": "intent_only"
+    },
+    {
+      "baseline": "project_baseline",
+      "candidate": "readonly_attempt",
+      "id": "denied_open"
+    },
+    {
+      "baseline": "project_baseline",
+      "candidate": "zero_write",
+      "id": "zero_bytes"
+    },
+    {
+      "baseline": "project_baseline",
+      "candidate": "unsupported_alias",
+      "id": "unsupported_descriptor"
+    }
+  ],
+  "schema_version": 1,
+  "source_files": {
+    "common.h": "2f1737909a82e2d011d5dc3839d9ce78374d413ad177ad1e22533e1a72fbeb9b",
+    "private_intent.c": "3eb3f93b65b17fb51652d12367281cb86a615d4b6966edf1a628245a796f7080",
+    "private_write.c": "7963d06fd3726a13bc882265010330addfe5a4e4acffb9bd88034cadd924c14f",
+    "project_baseline.c": "6c12c0af937c49b1c5ccf5e51dd3507f65a9b4e66767ce2f8eca1257c79ead44",
+    "project_refactor.c": "dbeee45e8a4a0c33ef130f1d22e16805f1acb96130c9fa59691415198aa3f825",
+    "readonly_attempt.c": "d09ea0c18ba9c7c79415aab1cde52a8fac3a7eeb5b02ee4cb19fa007514617a4",
+    "unsupported_alias.c": "0f004c1a9de90fad646f99a371ab531a8d60caa17fcfa6a08099eee5074697f1",
+    "zero_write.c": "eb1b853364ce6c23c1d1a45a2304ee76bf2db6a696b7c0ccecd81d44235d32e8"
+  },
+  "subjects": [
+    "private_intent",
+    "private_write",
+    "project_baseline",
+    "project_refactor",
+    "readonly_attempt",
+    "unsupported_alias",
+    "zero_write"
+  ]
+}
