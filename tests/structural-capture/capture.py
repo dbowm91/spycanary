@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import resource
 import subprocess
+import sys
 import tempfile
 
 ROOT = Path("/opt/structural")
@@ -139,14 +140,24 @@ def main():
                     refused(lambda: parse(raw[:-1])),
                     refused(lambda: parse(raw + b"unexpected\n")),
                     refused(lambda: parse(b"Symbol table '.dynsym' contains 99999 entries:\n"))]
-    print(json.dumps({"source_kind": "fixed_synthetic_elf", "image_digest": IMAGE,
-                      "analyzer": {"sha256": digest(TOOL.resolve()), "version": tool_version},
-                      "compiler": {"sha256": digest(COMPILER.resolve()), "version": compiler_version},
-                      "fixture_sha256": digest(Path(__file__)),
-                      "coverage": "dynamic_undefined_function_imports_only",
-                      "artifact_execution": "not_run", "runtime_behavior": "untested",
-                      "data_transfer": "not_established", "results": results,
-                      "negative_controls": negative}, sort_keys=True))
+    collector = {"image_sha256": IMAGE.removeprefix("sha256:"),
+                 "analyzer_sha256": digest(TOOL.resolve()),
+                 "compiler_sha256": digest(COMPILER.resolve()),
+                 "fixture_sha256": digest(Path(__file__))}
+    observations = {}
+    for name, result in results.items():
+        observations[name] = {
+            "artifact_sha256": result["artifact_sha256"],
+            "source_sha256": result["source_sha256"],
+            "collector": collector,
+            "coverage": {"status": "complete", "scope": "dynamic_undefined_function_imports_only"},
+            "evidence": {key: value for key, value in result.items()
+                         if key not in {"artifact_sha256", "source_sha256"}},
+        }
+    print(json.dumps({"analyzer_version": tool_version, "compiler_version": compiler_version,
+                      "negative_controls": negative}, sort_keys=True), file=sys.stderr)
+    print(json.dumps({"schema_version": 1, "source_kind": "synthetic_elf_import_comparison",
+                      **observations}, sort_keys=True))
 
 
 if __name__ == "__main__":

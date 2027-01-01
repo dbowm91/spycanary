@@ -38,3 +38,18 @@ telemetry, data transfer, privacy invasion or a malicious verdict. No
 third-party binary, public result, runtime scanner dependency or real
 model is involved. The synthetic witness is not a general artifact parser
 or executable runner.
+
+The isolated witness now emits one versioned, bounded paired record. Its
+collector identity binds the immutable image, compiler, analyzer and fixture
+digests separately to each observation. The host passes the record to
+`python3 pipeline/structural_compare.py` on standard input; this validates
+closed fields, digest shapes, symbol counts, and distinct artifacts without
+loading any executable. Incomplete, unsupported, truncated or uncollected
+observations carry null evidence; mismatched collector identities withhold
+the class delta even when both observations are complete. Invalid records
+are rejected with a fixed diagnostic. An empty delta means only that the
+measured categories did not change under the declared analysis scope.
+The comparison is synthetic and declared provenance is not independently
+authenticated by the comparison command. The isolated CI witness checks the
+actual comparison output; tool versions and negative controls remain
+separate diagnostic output. No public audit or review queue consumes it.

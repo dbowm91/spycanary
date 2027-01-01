@@ -3,11 +3,17 @@ on:
   pull_request:
     paths:
       - 'tests/structural-capture/**'
+      - 'pipeline/structural_compare.py'
+      - 'pipeline/behavior_fixture.py'
+      - 'tests/test_structural_compare.py'
       - '.github/workflows/structural-capture.yml'
   push:
     branches: [main]
     paths:
       - 'tests/structural-capture/**'
+      - 'pipeline/structural_compare.py'
+      - 'pipeline/behavior_fixture.py'
+      - 'tests/test_structural_compare.py'
       - '.github/workflows/structural-capture.yml'
 permissions:
   contents: read
@@ -53,5 +59,17 @@ jobs:
           assert all(m["Type"] == "tmpfs" and m["Destination"] == "/tmp" for m in doc["Mounts"])
           print("container isolation configuration verified")
           '
-          timeout 60s docker start -a "$cid"
+          record="$(mktemp)"
+          trap 'docker rm -f "$cid" >/dev/null; rm -f "$record"' EXIT
+          timeout 60s docker start -a "$cid" > "$record"
           test "$(docker wait "$cid")" = 0
+          python3 pipeline/structural_compare.py < "$record" | python3 -c '
+          import json, sys
+          result = json.load(sys.stdin)
+          assert result["class_delta"] == {"socket_create": 1, "socket_connect": 1}
+          assert result["assessment"] == "structural_change_observed"
+          assert result["artifact_execution"] == "not_run"
+          assert result["runtime_behavior"] == "untested"
+          assert result["data_transfer"] == "not_established"
+          print(json.dumps(result, sort_keys=True))
+          '
