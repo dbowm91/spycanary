@@ -1,0 +1,77 @@
+name: Isolated synthetic behavioral capture
+on:
+  pull_request:
+    paths:
+      - 'tests/behavior-capture/**'
+      - 'pipeline/behavior_fixture.py'
+      - '.github/workflows/behavior-capture.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/behavior-capture/**'
+      - 'pipeline/behavior_fixture.py'
+      - '.github/workflows/behavior-capture.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build exact fixture-only image
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d)"
+          trap 'rm -rf "$context"' EXIT
+          cp tests/behavior-capture/{Dockerfile,subject.py,capture.py} "$context/"
+          cp pipeline/behavior_fixture.py "$context/"
+          python3 - "$context" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import sys
+          import urllib.request
+          root = Path(sys.argv[1])
+          packages = [
+              ("strace.deb", "pool/main/s/strace/strace_6.13+ds-1_amd64.deb", "cae290b67cf835350a2cde58ca332256fba475784b3e02a9a8677d73eaf47511"),
+              ("libunwind.deb", "pool/main/libu/libunwind/libunwind8_1.8.1-0.1_amd64.deb", "db21a86dd05c93413f0ef36282a9c64d32410d240f332273a53be1408bec1f62"),
+          ]
+          for name, location, digest in packages:
+              with urllib.request.urlopen("https://deb.debian.org/debian/" + location, timeout=40) as response:
+                  data = response.read(16 * 1024 * 1024 + 1)
+              if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit("pinned package mismatch")
+              (root / name).write_bytes(data)
+          PY
+          docker pull python@sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d
+          docker build --network none --pull=false --tag spycanary-synthetic-capture "$context"
+      - name: Prove containment before fixed synthetic execution
+        run: |
+          set -euo pipefail
+          cid="$(docker create --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges=true --pids-limit 32 \
+            --memory 128m --cpus 1 --user 65532:65532 \
+            --ulimit nofile=64:64 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=2m,mode=1777 \
+            spycanary-synthetic-capture)"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker inspect "$cid" | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)[0]
+          config = doc["HostConfig"]
+          assert config["NetworkMode"] == "none" and config["ReadonlyRootfs"]
+          assert config["CapDrop"] == ["ALL"] and not config["CapAdd"]
+          assert config["SecurityOpt"] == ["no-new-privileges=true"]
+          assert not config["Privileged"] and not config["Binds"] and not config["Devices"]
+          assert not config["PortBindings"] and not config["PublishAllPorts"]
+          assert config["PidMode"] != "host" and config["IpcMode"] != "host"
+          assert config["PidsLimit"] == 32 and config["Memory"] == 128 * 1024 * 1024
+          assert config["NanoCpus"] == 1000000000
+          assert doc["Config"]["User"] == "65532:65532"
+          assert set(config["Tmpfs"]) == {"/tmp"}
+          assert all(m["Type"] == "tmpfs" and m["Destination"] == "/tmp" for m in doc["Mounts"])
+          print("container isolation configuration verified")
+          '
+          timeout 90s docker start -a "$cid"
+          test "$(docker wait "$cid")" = 0

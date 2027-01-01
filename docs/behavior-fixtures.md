@@ -64,3 +64,39 @@ their digests. Do not infer exfiltration from connect, DNS, or file-read records
 alone. Use blinded positive/negative synthetic scenarios without marker
 knowledge, then qualify real package analysis separately with owner approval.
 No VM or capture tool is configured by this fixture normalizer.
+
+## Fixed first-party capture witness
+
+The separate Linux CI workflow `behavior-capture.yml` qualifies a fixed,
+self-authored fixture only. It builds an immutable image from a pinned
+linux/amd64 Python base and independently hash-pinned Debian strace and
+libunwind packages, then creates a disposable nonroot container with
+network-none, no host mounts, no added capabilities, all capabilities
+dropped, default seccomp, no-new-privileges, read-only root, bounded
+temporary storage, processes, memory, CPU and runtime. Inspection precedes
+execution; the observer also requires only loopback, no IPv4 routes,
+nonroot/effective capabilities zero and a read-only root. Failed containment
+or unavailable tracing is a failed check, not permission to loosen controls.
+
+The observer traces only the baked-in subject, with syscall output string
+length zero and raw traces confined to ephemeral container storage. It
+derives lifetime process identities, actual synthetic read byte counts and
+connection outcomes from those traces, then feeds the same strict fixture
+normalizer. The five fixed scenarios test actual local send, local connect
+without send, public-file read, parent-read/child-connect separation, and
+a denied documentation-address connection. An independent loopback sink
+must receive the exact synthetic bytes for the send case; other local
+connections must receive zero bytes. The denied attempt must have no send
+and no sink receipt. Output is categorical events, byte counts and hashes;
+raw trace files, PIDs, addresses, filenames and payloads are not exported.
+The raw trace and its SHA-256 are bound during the disposable run; the
+trace is deleted rather than retained as a redistributable artifact.
+
+This witness is not a general capture parser, artifact runner, vendor
+analysis, spyware verdict, or public dashboard result. A local transfer
+of the self-authored sentinel is not evidence of exfiltration or a claim
+about unknown binaries. The offline normalizer retains its original
+`capture_status`, `runtime_behavior`, and `data_transfer` semantics;
+the separate witness describes actual capture only for these fixed
+synthetic scenarios. It does not satisfy the separate disposable VM gate
+for running unknown artifacts.
