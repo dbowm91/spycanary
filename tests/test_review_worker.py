@@ -523,4 +523,145 @@ class Tests(unittest.TestCase):
         self.assertEqual(result.strip(),b"not-present")
 
 
+@unittest.skipUnless(os.name=="posix","private POSIX mcode contract")
+class McodeContractTests(unittest.TestCase):
+    def setUp(self):
+        import review_mcode as adapter
+        self.adapter=adapter
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root=Path(self.temp.name).resolve()
+        data,policy,queue,archive=fixture(self.root)
+        job=validate_queue(queue,data,{PROFILE},{ARTIFACT})[0]
+        private=self.root/"prepare";private.mkdir(mode=0o700)
+        prepared,_=prepare_fixture(job,archive,SCANNER,private)
+        self.packet=(prepared/"packet.json").read_bytes()
+        self.result=(prepared/"result.json").read_bytes()
+        self.private=self.root/"contract";self.private.mkdir(mode=0o700)
+        self.cwd=self.root/"empty";self.cwd.mkdir(mode=0o700)
+        self.data=self.root/"data-dir";self.data.mkdir(mode=0o700)
+        self.executable=self.root/"never-launch"
+        self.executable.write_text("#!/bin/sh\\nexit 91\\n")
+        self.executable.chmod(0o700)
+        self.profile=adapter.LocalProfile(
+            self.executable,"custom_provider:fixture/selected-model",
+            "fixture-reported-provider","fixture-reported-model",
+            self.cwd,self.data,adapter.SCHEMA_PATH)
+        self.plan=adapter.build_plan(self.profile,self.packet,SCANNER,self.private)
+        self.wrapper={"schemaVersion":1,"type":"exec.result","runId":"run_fixture",
+                      "sessionId":"session_fixture","turnId":"turn_fixture","status":"succeeded",
+                      "output":self.result.decode(),"model":{"providerId":"fixture-reported-provider",
+                      "modelId":"fixture-reported-model"},"durationMs":100,
+                      "usage":{"totalTokens":3,"inputTokens":2,"outputTokens":1}}
+
+    def complete(self,wrapper=None,code=0,raw=None,packet=None,checkpoint=None):
+        if raw is None:
+            raw=json.dumps(self.wrapper if wrapper is None else wrapper).encode()
+        return self.adapter.parse_completion(
+            self.plan,code,raw,self.packet if packet is None else packet,
+            SCANNER,self.private,checkpoint)
+
+    def test_immutable_fixed_argv_and_validated_synthetic_completion(self):
+        a=self.adapter
+        def synthetic_runner(plan):
+            self.assertFalse(plan.execution_enabled)
+            self.assertEqual(plan.argv,(str(self.executable),"exec","--cwd",str(self.cwd),
+                "--input","-","--input-format","text","--model","custom_provider:fixture/selected-model",
+                "--advisor","off","--permission","smart","--timeout","10m","--max-steps","12",
+                "--output-format","json","--output-schema",str(a.SCHEMA_PATH),"--no-ptc"))
+            self.assertEqual(plan.prompt,a.POLICY+self.packet)
+            self.assertNotIn(b"PRIVATE_DO_NOT_EXPORT",plan.prompt)
+            self.assertNotIn(b"private-filename",plan.prompt)
+            self.assertEqual(plan.data_dir,self.data)
+            return 0,json.dumps(self.wrapper).encode()
+        code,raw=synthetic_runner(self.plan)
+        receipt=self.complete(raw=raw,code=code)
+        self.assertTrue(receipt["human_review_required"])
+        self.assertEqual(receipt["result_sha256"],hashlib.sha256(self.result).hexdigest())
+        self.assertEqual(receipt["runtime_behavior"],"untested")
+        self.assertEqual(list(self.private.iterdir()),[])
+        self.assertNotIn("fixture-reported",repr(self.plan))
+        self.assertNotIn(str(self.executable),repr(self.profile))
+
+    def test_fail_closed_wrapper_and_payload(self):
+        a=self.adapter
+        for key in self.wrapper.keys()-{"usage"}:
+            bad=dict(self.wrapper);del bad[key]
+            with self.subTest(missing=key),self.assertRaises(a.ContractError):
+                self.complete(bad)
+        for change in (
+            {"unknown":"PRIVATE"},
+            {"schemaVersion":True},
+            {"schemaVersion":2},
+            {"status":"failed"},
+            {"status":"cancelled"},
+            {"status":"timeout"},
+            {"status":"limit_exceeded"},
+            {"type":"exec.started"},
+            {"durationMs":600001},
+            {"model":{"providerId":"custom_provider:fixture","modelId":"selected-model"}},
+            {"model":{"providerId":"fixture-reported-provider","modelId":"wrong"}},
+            {"model":{"providerId":"fixture-reported-provider","modelId":"fixture-reported-model","extra":1}},
+            {"usage":{"inputTokens":-1,"totalTokens":3,"outputTokens":1}},
+            {"output":{"items":[]}},
+            {"output":"x"*(a.MAX_RESULT+1)},
+            {"output":'{"runtime_behavior":"untested","runtime_behavior":"tested"}'},
+        ):
+            with self.subTest(keys=list(change)),self.assertRaises(a.ContractError):
+                self.complete({**self.wrapper,**change})
+        for raw in (b"",b"\\xff",b"x"*(a.MAX_WRAPPER+1),
+                    b'{"schemaVersion":1,"schemaVersion":1}',b'{"n":NaN}',
+                    b"["*1200+b"]"*1200):
+            with self.assertRaises(a.ContractError):
+                self.complete(raw=raw)
+        with self.assertRaises(a.ContractError):
+            self.complete(code=6)
+        with self.assertRaises(a.ContractError):
+            self.complete(code=True)
+        bad=json.loads(self.result);bad["report_sha256"]="0"*64
+        with self.assertRaises(a.ContractError) as caught:
+            self.complete({**self.wrapper,"output":json.dumps(bad)})
+        self.assertNotIn("0"*64,str(caught.exception))
+        bad=json.loads(self.result)
+        bad["items"]=[{"evidence_ids":["0"*64],"classification":"unresolved",
+                      "confidence":"low","rationale":"fixture"}]
+        with self.assertRaises(a.ContractError):
+            self.complete({**self.wrapper,"output":json.dumps(bad)})
+        with self.assertRaises(a.ContractError):
+            self.complete(packet=self.packet+b" ")
+        self.assertEqual(list(self.private.iterdir()),[])
+
+    def test_preflight_identity_paths_and_cancellation(self):
+        from dataclasses import replace
+        a=self.adapter
+        for changes in (
+            {"executable":Path("mcode")},
+            {"model":"--permission/off"},
+            {"expected_model":""},
+            {"cwd":self.data},
+            {"schema":self.executable},
+        ):
+            with self.assertRaises(a.ContractError):
+                replace(self.profile,**changes)
+        (self.cwd/"unexpected").touch()
+        with self.assertRaises(a.ContractError):
+            a.build_plan(self.profile,self.packet,SCANNER,self.private)
+        (self.cwd/"unexpected").unlink()
+        bad=json.loads(self.packet);bad["body"]["private"]="PRIVATE"
+        with self.assertRaises(a.ContractError):
+            a.build_plan(self.profile,json.dumps(bad).encode(),SCANNER,self.private)
+        with self.assertRaises(a.ContractError):
+            a.build_plan(self.profile,self.packet+b" ",SCANNER,self.private)
+        with self.assertRaises(a.ContractError):
+            self.complete(checkpoint=lambda:False)
+        calls=[]
+        def revoke_during_validation():
+            calls.append(1)
+            return len(calls)<4
+        with self.assertRaises(a.ContractError):
+            self.complete(checkpoint=revoke_during_validation)
+        self.assertGreaterEqual(len(calls),4)
+        self.assertEqual(list(self.private.iterdir()),[])
+
+
 if __name__=="__main__":unittest.main()
