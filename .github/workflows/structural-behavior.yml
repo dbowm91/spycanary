@@ -1,0 +1,99 @@
+name: Isolated synthetic same-artifact CFG and behavior
+on:
+  pull_request:
+    paths:
+      - 'tests/structural-behavior/**'
+      - 'tests/test_structural_behavior.py'
+      - 'tests/structural-cfg/analyzer_cfg.py'
+      - 'tests/structural-generic/analyzer.py'
+      - 'tests/structural-capture/capture.py'
+      - 'pipeline/behavior_fixture.py'
+      - 'pipeline/behavior_compare.py'
+      - 'docs/structural-behavior.md'
+      - '.github/workflows/structural-behavior.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/structural-behavior/**'
+      - 'tests/test_structural_behavior.py'
+      - 'tests/structural-cfg/analyzer_cfg.py'
+      - 'tests/structural-generic/analyzer.py'
+      - 'tests/structural-capture/capture.py'
+      - 'pipeline/behavior_fixture.py'
+      - 'pipeline/behavior_compare.py'
+      - 'docs/structural-behavior.md'
+      - '.github/workflows/structural-behavior.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build only two fixed first-party fixtures
+        run: |
+          set -euo pipefail
+          context="$(mktemp -d)"
+          trap 'rm -rf "$context"' EXIT
+          cp tests/structural-behavior/{Dockerfile,subject.c,build.sh,trace_fixture.py,joint_capture.py,joint_compare.py} "$context/"
+          cp tests/structural-cfg/analyzer_cfg.py "$context/"
+          cp tests/structural-generic/analyzer.py "$context/"
+          cp tests/structural-capture/capture.py "$context/"
+          cp pipeline/{behavior_fixture.py,behavior_compare.py} "$context/"
+          python3 - "$context" <<'PY'
+          import hashlib
+          from pathlib import Path
+          import sys
+          import urllib.request
+          root = Path(sys.argv[1])
+          packages = [
+              ("strace.deb", "pool/main/s/strace/strace_6.13+ds-1_amd64.deb", "cae290b67cf835350a2cde58ca332256fba475784b3e02a9a8677d73eaf47511"),
+              ("libunwind.deb", "pool/main/libu/libunwind/libunwind8_1.8.1-0.1_amd64.deb", "db21a86dd05c93413f0ef36282a9c64d32410d240f332273a53be1408bec1f62"),
+          ]
+          for name, location, digest in packages:
+              with urllib.request.urlopen("https://deb.debian.org/debian/" + location, timeout=40) as response:
+                  data = response.read(16 * 1024 * 1024 + 1)
+              if len(data) > 16 * 1024 * 1024 or hashlib.sha256(data).hexdigest() != digest:
+                  raise SystemExit("pinned tool package mismatch")
+              (root / name).write_bytes(data)
+          PY
+          docker pull python@sha256:60085124ee6bb2aa2597139f73c6c0715bba533b0ac3868420010ea099cae30a
+          docker build --network none --pull=false --tag spycanary-synthetic-structural-behavior "$context"
+      - name: Independently verify containment before execution
+        run: |
+          set -euo pipefail
+          image="$(docker image inspect spycanary-synthetic-structural-behavior --format '{{.Id}}')"
+          cid="$(docker create --network none --read-only --cap-drop ALL             --security-opt no-new-privileges=true --pids-limit 32             --memory 128m --memory-swap 128m --cpus 1 --user 65532:65532             --ulimit nofile=64:64 --log-driver none             --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777             spycanary-synthetic-structural-behavior)"
+          record="$(mktemp)"
+          trap 'docker rm -f "$cid" >/dev/null; rm -f "$record"' EXIT
+          docker inspect "$cid" | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)[0]
+          config = doc["HostConfig"]
+          assert doc["Image"] == sys.argv[1]
+          assert config["NetworkMode"] == "none" and config["ReadonlyRootfs"]
+          assert config["CapDrop"] == ["ALL"] and not config["CapAdd"]
+          assert config["SecurityOpt"] == ["no-new-privileges=true"]
+          assert not config["Privileged"] and not config["Binds"] and not config["Devices"]
+          assert not config["PortBindings"] and not config["PublishAllPorts"]
+          assert config["PidMode"] != "host" and config["IpcMode"] != "host"
+          assert config["PidsLimit"] == 32 and config["Memory"] == config["MemorySwap"] == 128 * 1024 * 1024
+          assert config["NanoCpus"] == 1000000000
+          assert config["Ulimits"] == [{"Name": "nofile", "Hard": 64, "Soft": 64}]
+          assert config["LogConfig"]["Type"] == "none"
+          assert doc["Config"]["User"] == "65532:65532"
+          assert doc["Config"]["Entrypoint"] == ["/usr/local/bin/python3", "-I", "-B", "/opt/structural/joint_capture.py"]
+          assert not doc["Args"] or doc["Args"] == ["-I", "-B", "/opt/structural/joint_capture.py"]
+          assert set(config["Tmpfs"]) == {"/tmp"}
+          assert all(m["Type"] == "tmpfs" and m["Destination"] == "/tmp" for m in doc["Mounts"])
+          print("container isolation configuration verified")
+          ' "$image"
+          timeout 60s docker start -a "$cid" | head -c 32769 > "$record"
+          test "$(docker wait "$cid")" = 0
+          sha256sum "$record"
+          python3 -B tests/structural-behavior/joint_compare.py < "$record"
+      - name: Run parser and comparability controls
+        run: python3 -B -m unittest discover -s tests -p test_structural_behavior.py -v
