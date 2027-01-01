@@ -12,7 +12,7 @@ import tempfile
 ROOT = Path("/opt/structural")
 TOOL = Path("/usr/bin/readelf")
 COMPILER = Path("/usr/bin/gcc")
-IMAGE = "sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d"
+IMAGE = "sha256:60085124ee6bb2aa2597139f73c6c0715bba533b0ac3868420010ea099cae30a"
 LIMIT = 1024 * 1024
 MAX_SYMBOLS = 4096
 MAX_BINARY = 16 * 1024 * 1024

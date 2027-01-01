@@ -25,7 +25,7 @@ jobs:
           context="$(mktemp -d)"
           trap 'rm -rf "$context"' EXIT
           cp tests/structural-capture/{Dockerfile,baseline.c,candidate.c,capture.py} "$context/"
-          docker pull python@sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d
+          docker pull python@sha256:60085124ee6bb2aa2597139f73c6c0715bba533b0ac3868420010ea099cae30a
           docker build --network none --pull=false --tag spycanary-synthetic-structural "$context"
       - name: Verify containment and inspect imports without executing subjects
         run: |

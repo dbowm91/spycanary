@@ -1,4 +1,4 @@
-FROM python@sha256:493c6c74ffc9a9c235ac232846b1fef2820e08dcdf3ac3218b31a9ca074ff66d
+FROM python@sha256:60085124ee6bb2aa2597139f73c6c0715bba533b0ac3868420010ea099cae30a
 WORKDIR /opt/structural
 COPY baseline.c candidate.c capture.py ./
 RUN test -x /usr/bin/gcc && test -x /usr/bin/readelf && \

@@ -1,7 +1,9 @@
 # Fixed synthetic structural evidence
 
-The separate `structural-capture.yml` Linux witness uses the same immutable
-Python base image as the behavioral witness. Its installed GNU compiler and
+The separate `structural-capture.yml` Linux witness uses an immutable
+Docker Official Image Python 3.14 Bookworm Linux amd64 manifest, pinned to
+`sha256:60085124ee6bb2aa2597139f73c6c0715bba533b0ac3868420010ea099cae30a`.
+The earlier slim behavioral-capture image did not supply the compiler tools. Its installed GNU compiler and
 readelf must be present; absence is a failure, not an instruction to install
 an unpinned analyzer. The image is built with networking disabled using only
 the two fixed self-authored C fixtures and the analyzer wrapper. Neither
