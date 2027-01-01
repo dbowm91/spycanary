@@ -663,5 +663,113 @@ class McodeContractTests(unittest.TestCase):
         self.assertGreaterEqual(len(calls),4)
         self.assertEqual(list(self.private.iterdir()),[])
 
+    def modern(self):
+        from dataclasses import replace
+        a=self.adapter
+        profile=replace(self.profile,model="custom_provider:fixture/synthetic/fixture-model",
+                        expected_provider="custom_provider:fixture",
+                        expected_model="synthetic/fixture-model",
+                        completion_format=a.MCODE_093_COMPLETION)
+        self.plan=a.build_plan(profile,self.packet,SCANNER,self.private)
+        identity={"providerId":"custom_provider:fixture","modelId":"synthetic/fixture-model",
+                  "variant":"thinking","providerSource":"custom_provider",
+                  "providerKind":"custom","protocol":"openai-completions"}
+        return {**self.wrapper,"output":json.loads(self.result),
+                "requestedModel":identity,
+                "model":{**identity,"structuredOutputMode":"native_strict"},
+                "usage":{"totalTokens":0,"inputTokens":0,"outputTokens":0},
+                "usageSource":"completed_responses","usageIncomplete":False,
+                "usageTotalIncludesCacheRead":True}
+
+    def test_observed_mcode_093_exact_nested_selector_and_object(self):
+        wrapper=self.modern()
+        self.assertFalse(self.plan.execution_enabled)
+        self.assertEqual(self.plan.completion_format,self.adapter.MCODE_093_COMPLETION)
+        self.assertIn("custom_provider:fixture/synthetic/fixture-model",self.plan.argv)
+        receipt=self.complete(wrapper)
+        normalized=json.dumps(wrapper["output"],sort_keys=True,separators=(",",":"),
+                              ensure_ascii=False,allow_nan=False).encode()
+        self.assertEqual(receipt["result_sha256"],hashlib.sha256(normalized).hexdigest())
+        self.assertTrue(receipt["human_review_required"])
+        self.assertEqual(receipt["runtime_behavior"],"untested")
+        wrapper["output"]=dict(reversed(list(wrapper["output"].items())))
+        self.assertEqual(self.complete(wrapper)["result_sha256"],receipt["result_sha256"])
+        self.assertEqual(list(self.private.iterdir()),[])
+
+    def test_observed_mcode_093_refuses_mixed_extra_and_invalid_shapes(self):
+        a=self.adapter
+        wrapper=self.modern()
+        for key in wrapper:
+            bad=dict(wrapper);del bad[key]
+            with self.subTest(missing=key),self.assertRaises(a.ContractError):
+                self.complete(bad)
+        for changes in (
+            {"extra":"fixture"}, {"schemaVersion":True}, {"status":"failed"},
+            {"type":"exec.started"}, {"durationMs":600001},
+            {"output":self.result.decode()}, {"output":[]},
+            {"output":{**wrapper["output"],"private":"x"*(a.MAX_RESULT+1)}},
+            {"usageSource":"other"}, {"usageIncomplete":True},
+            {"usageIncomplete":0}, {"usageTotalIncludesCacheRead":1},
+            {"usage":{**wrapper["usage"],"extra":0}},
+            {"usage":{**wrapper["usage"],"totalTokens":True}},
+            {"usage":{**wrapper["usage"],"totalTokens":-1}},
+            {"usage":{**wrapper["usage"],"totalTokens":2**63}},
+            {"requestedModel":{**wrapper["requestedModel"],"modelId":"fixture-model"}},
+            {"requestedModel":{**wrapper["requestedModel"],"providerId":"custom_provider:other"}},
+            {"requestedModel":{**wrapper["requestedModel"],"variant":"default"}},
+            {"requestedModel":{**wrapper["requestedModel"],"extra":True}},
+            {"model":{**wrapper["model"],"modelId":"other"}},
+            {"model":{**wrapper["model"],"providerKind":"oauth"}},
+            {"model":{**wrapper["model"],"providerSource":"oauth"}},
+            {"model":{**wrapper["model"],"protocol":"openai-responses"}},
+            {"model":{**wrapper["model"],"structuredOutputMode":"fallback"}},
+            {"model":{**wrapper["model"],"extra":True}},
+            {"output":{**wrapper["output"],"report_sha256":"0"*64}},
+            {"output":{**wrapper["output"],"items":[{"classification":"unresolved",
+                        "confidence":"low","evidence_ids":["0"*64],"rationale":"fixture"}]}},
+        ):
+            with self.subTest(keys=list(changes)),self.assertRaises(a.ContractError):
+                self.complete({**wrapper,**changes})
+        for raw in (
+            json.dumps(wrapper).replace('"schemaVersion": 1','"schemaVersion": 1,"schemaVersion": 1',1).encode(),
+            json.dumps(wrapper).replace('"runtime_behavior": "untested"',
+                '"runtime_behavior":"untested","runtime_behavior":"tested"',1).encode(),
+            json.dumps(wrapper).replace('"durationMs": 100','"durationMs":NaN',1).encode(),
+            b"x"*(a.MAX_WRAPPER+1),
+        ):
+            with self.assertRaises(a.ContractError):
+                self.complete(raw=raw)
+        with self.assertRaises(a.ContractError):
+            self.complete(wrapper,code=4)
+        with self.assertRaises(a.ContractError):
+            self.complete(wrapper,code=True)
+        with self.assertRaises(a.ContractError):
+            self.complete(self.wrapper)
+        self.assertEqual(list(self.private.iterdir()),[])
+
+    def test_observed_mcode_093_local_identity_and_lease_checks(self):
+        from dataclasses import replace
+        a=self.adapter
+        wrapper=self.modern()
+        with self.assertRaises(a.ContractError):
+            replace(self.profile,completion_format=a.MCODE_093_COMPLETION)
+        for model in ("custom_provider:fixture/--option",
+                      "custom_provider:fixture/one/two/three"):
+            with self.assertRaises(a.ContractError):
+                replace(self.profile,model=model,expected_provider="custom_provider:fixture",
+                        expected_model=model.split("/",1)[1],completion_format=a.MCODE_093_COMPLETION)
+        with self.assertRaises(a.ContractError):
+            self.complete(wrapper,packet=self.packet+b" ")
+        with self.assertRaises(a.ContractError):
+            self.complete(wrapper,checkpoint=lambda:False)
+        calls=[]
+        def revoke_during_validation():
+            calls.append(1)
+            return len(calls)<4
+        with self.assertRaises(a.ContractError):
+            self.complete(wrapper,checkpoint=revoke_during_validation)
+        self.assertGreaterEqual(len(calls),4)
+        self.assertEqual(list(self.private.iterdir()),[])
+
 
 if __name__=="__main__":unittest.main()
