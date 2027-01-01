@@ -1,3 +1,4 @@
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -92,7 +93,8 @@ class SnapshotTests(unittest.TestCase):
         for field, value in (("artifact_id", "../other"), ("version", "../1.0"),
                              ("record_sha256", "0" * 64), ("review_profile_id", "other"),
                              ("source_url", "https://evil.example/x"),
-                             ("command", "arbitrary")):
+                             ("command", "arbitrary"), ("operator_override", True),
+                             ("schedule", {"windows": []}), ("priority", "urgent")):
             with self.subTest(field=field):
                 changed = {**JOB, field: value}
                 changed["job_id"] = job_identity({k: v for k, v in changed.items() if k != "job_id"})
@@ -184,6 +186,97 @@ class LedgerTests(unittest.TestCase):
                 self.assertNotEqual(revised["execution_id"], first["execution_id"])
                 ledger.stale(301)
                 self.assertFalse(ledger.heartbeat_fixture(revised, 302))
+            finally:
+                ledger.close()
+
+    def test_local_schedule_defers_without_mutating_reservations(self):
+        start = int(datetime(2027, 1, 4, tzinfo=timezone.utc).timestamp())
+        schedule = {"timezone": "UTC", "windows": [
+            {"days": ["mon"], "start": "00:01", "end": "00:02"},
+            {"days": ["mon"], "start": "00:03", "end": "00:04"},
+        ]}
+        args = (JOB["job_id"], "fixture-model-v1", "1" * 64, "2" * 64)
+        with tempfile.TemporaryDirectory() as temp:
+            ledger = SnapshotLedger(Path(temp).resolve() / "state", SETTINGS,
+                                    schedule=schedule)
+            try:
+                ledger.reconcile(A, [JOB], start)
+                self.assertIsNone(ledger.claim_fixture(*args, start))
+                self.assertIsNone(ledger.claim_fixture(*args, start, operator_override=True))
+                self.assertEqual(ledger.connection.execute(
+                    "SELECT COUNT(*) FROM execution_leases").fetchone()[0], 0)
+                self.assertEqual(ledger.summary(start)["last_known_flagged"], 1)
+                first = ledger.claim_fixture(*args, start + 60)
+                self.assertEqual(first["attempt"], 1)
+                self.assertIsNone(ledger.claim_fixture(*args, start + 61))
+                previous = ledger.connection.execute("SELECT * FROM execution_leases").fetchall()
+                self.assertIsNone(ledger.claim_fixture(*args, start + 120))
+                self.assertEqual(ledger.connection.execute(
+                    "SELECT * FROM execution_leases").fetchall(), previous)
+                self.assertTrue(ledger.heartbeat_fixture(first, start + 120))
+                self.assertTrue(ledger.abandon_fixture(first, start + 121))
+                previous = ledger.connection.execute("SELECT * FROM execution_leases").fetchall()
+                self.assertIsNone(ledger.claim_fixture(*args, start + 179))
+                self.assertEqual(ledger.connection.execute(
+                    "SELECT * FROM execution_leases").fetchall(), previous)
+                self.assertIsNone(ledger.claim_fixture(*args, start + 180))
+                second = ledger.claim_fixture(*args, start + 181)
+                self.assertEqual(second["attempt"], 2)
+                self.assertEqual(second["execution_id"], first["execution_id"])
+                self.assertNotEqual(second["nonce"], first["nonce"])
+                self.assertIsNone(ledger.claim_fixture(*args, start + 182))
+                previous = ledger.connection.execute("SELECT * FROM execution_leases").fetchall()
+                self.assertIsNone(ledger.claim_fixture(*args, start + 280))
+                self.assertEqual(ledger.connection.execute(
+                    "SELECT * FROM execution_leases").fetchall(), previous)
+                ledger.reconcile(B, [], start + 281)
+                self.assertFalse(ledger.heartbeat_fixture(second, start + 282))
+            finally:
+                ledger.close()
+
+    def test_local_override_preserves_fences_and_restart_identity(self):
+        start = int(datetime(2027, 1, 4, tzinfo=timezone.utc).timestamp())
+        schedule = {"timezone": "UTC", "allow_operator_override": True,
+                    "windows": [{"days": ["mon"], "start": "10:00", "end": "11:00"}]}
+        args = (JOB["job_id"], "fixture-model-v1", "1" * 64, "2" * 64)
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp).resolve() / "state"
+            with self.assertRaises(ValueError):
+                SnapshotLedger(root, SETTINGS, schedule={"windows": []})
+            self.assertFalse(root.exists())
+            ledger = SnapshotLedger(root, SETTINGS, schedule=schedule)
+            try:
+                self.assertIsNone(ledger.claim_fixture(*args, start, operator_override=True))
+                ledger.reconcile(A, [JOB], start)
+                with self.assertRaises(ValueError):
+                    ledger.claim_fixture(*args, start, operator_override="yes")
+                with self.assertRaises(ValueError):
+                    ledger.claim_fixture(*args, 10**30)
+                with self.assertRaises(ValueError):
+                    ledger.claim_fixture(*args, float(start))
+                self.assertIsNone(ledger.claim_fixture(*args, start))
+                first = ledger.claim_fixture(*args, start, operator_override=True)
+                self.assertEqual(first["attempt"], 1)
+                self.assertIsNone(ledger.claim_fixture(*args, start, operator_override=True))
+                ledger.reconcile(B, [], start + 1)
+                self.assertFalse(ledger.heartbeat_fixture(first, start + 1))
+                self.assertIsNone(ledger.claim_fixture(*args, start + 1, operator_override=True))
+                ledger.reconcile(A, [JOB], start + 2)
+                self.assertIsNone(ledger.claim_fixture(*args, start + 60, operator_override=True))
+                retry = ledger.claim_fixture(*args, start + 61, operator_override=True)
+                self.assertEqual(retry["attempt"], 2)
+                self.assertEqual(retry["execution_id"], first["execution_id"])
+                self.assertTrue(ledger.abandon_fixture(retry, start + 62))
+            finally:
+                ledger.close()
+            ledger = SnapshotLedger(root, SETTINGS)  # A new local preference is not a new job.
+            try:
+                self.assertIsNone(ledger.claim_fixture(*args, start + 200))
+                revised = ledger.claim_fixture(JOB["job_id"], "fixture-model-v1",
+                                               "3" * 64, "2" * 64, start + 200)
+                self.assertEqual(revised["attempt"], 1)
+                ledger.stale(start + 201)
+                self.assertFalse(ledger.heartbeat_fixture(revised, start + 202))
             finally:
                 ledger.close()
 

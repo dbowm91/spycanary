@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Poll and reconcile the owner-approved public review queue. No model runner."""
 import argparse
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -27,6 +28,7 @@ from discover_npm import VERSION, canonical
 from public_audit import MAX_RECORD_BYTES
 from review_queue import (JOB_FIELDS, MAX_JOBS, MAX_QUEUE_BYTES, POLICY_ID, build_job,
                           encode_queue, exact_fields)
+from review_schedule import ReviewSchedule, ScheduleError
 from review_worker import (config, private_root, MAX_LEDGER_JOBS, prepare_fixture,
                            FAKE_ADAPTER, MAX_PACKET, MAX_RESULT)
 
@@ -151,7 +153,9 @@ def read_snapshot(settings, fetcher=get_bytes):
 
 class SnapshotLedger:
     """Private poll-only ledger; deliberately separate from fixture execution."""
-    def __init__(self, root, settings):
+    def __init__(self, root, settings, *, schedule=None):
+        # The local owner's admission preference is never read from queue records.
+        self._review_schedule = ReviewSchedule.parse(schedule)
         require(os.name == "posix" and fcntl is not None, "local daemon requires POSIX state handling")
         require(settings["repository"] == REPOSITORY, "unexpected daemon repository")
         root = private_root(root)
@@ -293,9 +297,28 @@ class SnapshotLedger:
         return {"job_id": sha(job_id), "model": token(model),
                 "prompt_sha256": sha(prompt_sha256), "skill_sha256": sha(skill_sha256)}
 
-    def claim_fixture(self, job_id, model, prompt_sha256, skill_sha256, now):
+    @property
+    def has_review_windows(self):
+        return bool(self._review_schedule.windows)
+
+    def _schedule_admits(self, now, operator_override):
+        require(type(operator_override) is bool, "invalid local operator override")
+        if not self.has_review_windows:
+            return True
+        if type(now) is not int:
+            raise ScheduleError("expected integer UTC clock seconds")
+        try:
+            instant = datetime.fromtimestamp(now, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            raise ScheduleError("clock instant outside supported range") from None
+        return self._review_schedule.admit_at(instant, operator_override=operator_override)
+
+    def claim_fixture(self, job_id, model, prompt_sha256, skill_sha256, now,
+                      *, operator_override=False):
         """Reserve one synthetic execution identity; this does not launch a process."""
         contract = self.execution_contract(job_id, model, prompt_sha256, skill_sha256)
+        if not self._schedule_admits(now, operator_override):
+            return None
         raw = canonical(contract)
         execution_id = hashlib.sha256(b"spycanary-local-execution-v1\0" + raw).hexdigest()
         db = self.connection
@@ -533,7 +556,7 @@ class SnapshotRefresh:
 
 
 def run_supervised_fixture(refresh, job_id, model, prompt_sha256, skill_sha256,
-                           archive, scanner, clock=time.time):
+                           archive, scanner, clock=time.time, *, operator_override=False):
     """Run one explicit synthetic fixture on the ledger owner thread.
 
     The refresh object must survive retries so stalled fetches retain their slot.
@@ -542,7 +565,13 @@ def run_supervised_fixture(refresh, job_id, model, prompt_sha256, skill_sha256,
     ledger = refresh.ledger
     now = int(clock())
     refresh.step(now)
-    lease = ledger.claim_fixture(job_id, model, prompt_sha256, skill_sha256, now)
+    if ledger.has_review_windows:
+        sampled = int(clock())
+        if sampled < now:
+            return False
+        now = sampled
+    lease = ledger.claim_fixture(job_id, model, prompt_sha256, skill_sha256, now,
+                                 operator_override=operator_override)
     if lease is None:
         return False
     accepted = False
