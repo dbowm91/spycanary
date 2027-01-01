@@ -4,12 +4,14 @@ on:
     paths:
       - 'tests/behavior-capture/**'
       - 'pipeline/behavior_fixture.py'
+      - 'pipeline/behavior_compare.py'
       - '.github/workflows/behavior-capture.yml'
   push:
     branches: [main]
     paths:
       - 'tests/behavior-capture/**'
       - 'pipeline/behavior_fixture.py'
+      - 'pipeline/behavior_compare.py'
       - '.github/workflows/behavior-capture.yml'
 permissions:
   contents: read
@@ -26,8 +28,8 @@ jobs:
           set -euo pipefail
           context="$(mktemp -d)"
           trap 'rm -rf "$context"' EXIT
-          cp tests/behavior-capture/{Dockerfile,subject.py,capture.py} "$context/"
-          cp pipeline/behavior_fixture.py "$context/"
+          cp tests/behavior-capture/{Dockerfile,subject.py,capture.py,release_baseline.py,release_candidate.py} "$context/"
+          cp pipeline/{behavior_fixture.py,behavior_compare.py} "$context/"
           python3 - "$context" <<'PY'
           import hashlib
           from pathlib import Path

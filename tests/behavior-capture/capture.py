@@ -13,10 +13,15 @@ import threading
 
 sys.path.insert(0, "/opt/capture")
 from behavior_fixture import normalize
+from behavior_compare import canonical, compare, digest, policy_contract
 from subject import PRIVATE, PUBLIC, LOCAL, NONLOCAL, SCENARIOS
 
 MAX_TRACE = 256 * 1024
 PAYLOAD = b"synthetic-private-canary-7c9"
+RELEASES = {
+    "1.0": ("public-read", "/opt/capture/release_baseline.py"),
+    "1.1": ("nonlocal-denied", "/opt/capture/release_candidate.py"),
+}
 LINE = re.compile(r"^(\d+)\s+(.*)$")
 CLONE = re.compile(r"^(?:clone3?|fork|vfork)\(.*\)\s+=\s+(\d+)$")
 EXIT = re.compile(r"^\+\+\+ exited with (\d+) \+\+\+$")
@@ -89,6 +94,8 @@ def connection_failure_code(call):
 def trace_events(raw):
     if not 0 < len(raw) <= MAX_TRACE:
         raise CaptureFailure("trace_bound")
+    if not raw.endswith(b"\n"):
+        raise CaptureFailure("unterminated_trace")
     events, ids, live, pending = [], {}, set(), {}
     sends = 0
 
@@ -192,6 +199,7 @@ def parser_self_test():
         raw.replace(b"+++ exited with 0 +++", b"+++ exited with 1 +++"),
         raw.replace(b"127.0.0.1", b"127.0.0.2"),
         raw + b"garbage",
+        raw.rstrip(b"\n"),
         raw.replace(b"41 <... clone resumed>) = 42\n", b""),
     ):
         try:
@@ -218,9 +226,14 @@ def assert_containment():
         raise CaptureFailure("root_filesystem_is_writable")
 
 
-def execute(scenario):
+def execute(scenario, release=None):
     if scenario not in SCENARIOS:
         raise CaptureFailure("fixed_fixture_only")
+    subject_path, argument = "/opt/capture/subject.py", scenario
+    if release is not None:
+        if release not in RELEASES or RELEASES[release][0] != scenario:
+            raise CaptureFailure("fixed_release_only")
+        subject_path, argument = RELEASES[release][1], "startup"
     trace = Path("/tmp/trace")
     trace_stderr = Path("/tmp/trace-stderr")
     sink = socket.socket()
@@ -258,7 +271,7 @@ def execute(scenario):
                 ["/usr/bin/strace", "-f", "-q", "-yy", "-s", "0",
                  "-e", "trace=execve,clone,clone3,fork,vfork,read,connect,sendto,exit,exit_group",
                  "-e", "signal=none", "-o", str(trace), sys.executable, "-I", "-B", "-S",
-                 "/opt/capture/subject.py", scenario],
+                 subject_path, argument],
                 stdout=discard, stderr=errors, timeout=6, check=False,
                 env={"PATH": "/usr/local/bin:/usr/bin", "LANG": "C", "HOME": "/tmp"},
             )
@@ -270,6 +283,9 @@ def execute(scenario):
             with trace_stderr.open("rb") as errors:
                 detail = errors.read(4096)
             raise trace_failure(detail, proc.returncode, trace.is_file())
+        with trace_stderr.open("rb") as errors:
+            if errors.read(1):
+                raise CaptureFailure("trace_diagnostic_present", "trace_execution")
         stage = "trace_parser"
         with trace.open("rb") as stream:
             raw = stream.read(MAX_TRACE + 1)
@@ -277,7 +293,7 @@ def execute(scenario):
         stage = "normalization"
         encoded = json.dumps({
             "schema_version": 1, "source_kind": "synthetic_fixture",
-            "declared_subject_sha256": hashlib.sha256(Path("/opt/capture/subject.py").read_bytes()).hexdigest(),
+            "declared_subject_sha256": hashlib.sha256(Path(subject_path).read_bytes()).hexdigest(),
             "events": events,
         }, sort_keys=True, separators=(",", ":")).encode()
         normalized = normalize(encoded)
@@ -331,6 +347,73 @@ def execute(scenario):
         trace_stderr.unlink(missing_ok=True)
 
 
+def release_comparison():
+    policy = {"expected_file_classes": ["synthetic_public_file"],
+              "expected_connection_classes": ["controlled_local"]}
+    _, _, policy_hash = policy_contract(policy)
+    scenario_hash = digest({"fixture": "synthetic_startup", "argument": "startup",
+                            "scope": "fixed_synthetic_paths_and_connections",
+                            "public_dummy_sha256": hashlib.sha256(Path(PUBLIC).read_bytes()).hexdigest(),
+                            "private_dummy_sha256": hashlib.sha256(Path(PRIVATE).read_bytes()).hexdigest()})
+    # File identity is independent of the subject's reported behavior.
+    collector_files = ("capture.py", "behavior_fixture.py", "behavior_compare.py")
+    collector_sources = {
+        name: hashlib.sha256(Path("/opt/capture", name).read_bytes()).hexdigest()
+        for name in collector_files
+    }
+    with open("/usr/bin/strace", "rb") as binary:
+        strace_bytes = binary.read(16 * 1024 * 1024 + 1)
+    if len(strace_bytes) > 16 * 1024 * 1024:
+        raise CaptureFailure("collector_binary_bound")
+    strace_hash = hashlib.sha256(strace_bytes).hexdigest()
+    collector_hash = digest({"sources": collector_sources, "strace_sha256": strace_hash,
+                             "python_version": list(sys.version_info[:3])})
+    arms, trace_proofs = {}, {}
+    for role, version in (("baseline", "1.0"), ("candidate", "1.1")):
+        oracle, subject_path = RELEASES[version]
+        witness = execute(oracle, release=version)
+        artifact = hashlib.sha256(Path(subject_path).read_bytes()).hexdigest()
+        fixture = {"schema_version": 1, "source_kind": "synthetic_fixture",
+                   "declared_subject_sha256": artifact, "events": witness["events"]}
+        if digest(fixture) != witness["normalized_fixture_sha256"]:
+            raise CaptureFailure("release_fixture_digest_mismatch")
+        arms[role] = {
+            "artifact_sha256": artifact, "version": version,
+            "scenario_sha256": scenario_hash, "collector_sha256": collector_hash,
+            "policy_sha256": policy_hash,
+            # Completeness is restricted to fixed fixture classes and successful
+            # parser/lifecycle/oracle validation, not all system activity.
+            "coverage": {"status": "complete", "channels": ["process", "file_read", "connect"],
+                         "lost_events": 0},
+            "fixture": fixture,
+        }
+        trace_proofs[role] = {"raw_trace_sha256": witness["raw_trace_sha256"],
+                              "normalized_fixture_sha256": witness["normalized_fixture_sha256"],
+                              "send_bytes": witness["observed_send_bytes"],
+                              "local_sink_bytes": witness["local_sink_bytes"]}
+    report = compare(canonical({
+        "schema_version": 1, "source_kind": "synthetic_fixture_comparison",
+        "policy": policy, **arms,
+    }))
+    if report["assessment"] != "policy_deviation_observed" or report["policy_deviation_delta"] != {
+        "connect:nonlocal_denied:denied": 1, "file_read:synthetic_private_file:succeeded": 1
+    }:
+        raise CaptureFailure("release_comparison_mismatch")
+    if report["count_delta"] != {
+        "connect:controlled_local:succeeded": -1,
+        "connect:nonlocal_denied:denied": 1,
+        "file_read:synthetic_private_file:succeeded": 1,
+        "file_read:synthetic_public_file:succeeded": -1,
+    }:
+        raise CaptureFailure("release_delta_mismatch")
+    if trace_proofs["baseline"]["send_bytes"] != 0 or trace_proofs["candidate"]["send_bytes"] != 0:
+        raise CaptureFailure("unexpected_release_payload")
+    return {"source_kind": "isolated_first_party_synthetic_release_witness",
+            "status": "fixed_fixture_capture_passed", "comparison": report,
+            "trace_proofs": trace_proofs,
+            "capture_scope": "fixed_synthetic_classes_only"}
+
+
 def main():
     stage = "containment"
     scenario = None
@@ -345,6 +428,9 @@ def main():
         for scenario in SCENARIOS:
             stage = "scenario_setup"
             print(json.dumps(execute(scenario), sort_keys=True, separators=(",", ":")), flush=True)
+        stage = "release_comparison"
+        scenario = "startup"
+        print(json.dumps(release_comparison(), sort_keys=True, separators=(",", ":")), flush=True)
         return 0
     except Exception as exc:
         print(json.dumps(safe_failure(stage, scenario, exc), sort_keys=True, separators=(",", ":")),

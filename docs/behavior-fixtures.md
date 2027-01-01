@@ -108,3 +108,27 @@ for running unknown artifacts.
 
 For offline aggregate comparisons of two declared synthetic release fixtures
 under one local policy, see [behavior comparison](behavior-comparison.md).
+
+### Synthetic release-comparison capture
+
+Two additional self-authored fixed startup subjects have distinct source
+digests and the same scenario argument. The baseline reads the designated
+public dummy file then connects to the isolated local sink without sending;
+the candidate reads the private dummy file then attempts a documentation
+address connection that must be denied in the network-none container. Both
+runs independently require the existing process/read/connection and sink
+oracles. The observer rejects unterminated or oversized traces, unmatched
+syscalls, live processes at end, any execution diagnostic or timeout.
+Failure aborts this fixture instead of continuing with a clean assessment.
+The outer container timeout and cleanup handle cancellation; no host
+mounts or user namespace/security changes are introduced.
+
+The captured synthetic events feed the existing behavior comparison with
+one fixed scenario/dummy-content digest, collector source/strace executable
+and Python version digest, and operator policy. Expected
+read/connection class deltas, declared subject hashes and exact trace
+digests are checked and emitted without raw trace rows or payloads. Complete
+coverage and zero known loss are claims only for these fixed, verified
+synthetic fixture classes, not complete syscall or network surveillance.
+The comparison remains marked synthetic/no transfer established; it cannot
+qualify a general artifact, actual software release, or public alert.
