@@ -107,7 +107,7 @@ def main():
             and capture.digest(ROOT / "private.marker") == hashlib.sha256(b"Q").hexdigest())
     require(capture.run_tool(["/usr/bin/objdump", "--version"]).startswith(b"GNU objdump")
             and capture.run_tool(["/usr/bin/gcc", "--version"]).startswith(b"gcc")
-            and capture.run_tool(["/usr/bin/strace", "--version"]).startswith(b"strace -- version"))
+            and capture.run_tool(["/usr/bin/strace", "--version"]).splitlines()[0] == b"strace -- version 6.1")
     manifest = ROOT / "artifacts.sha256"
     with manifest.open("rb") as stream:
         manifest_bytes = stream.read(256)

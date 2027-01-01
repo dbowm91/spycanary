@@ -50,8 +50,8 @@ jobs:
           import urllib.request
           root = Path(sys.argv[1])
           packages = [
-              ("strace.deb", "pool/main/s/strace/strace_6.13+ds-1_amd64.deb", "cae290b67cf835350a2cde58ca332256fba475784b3e02a9a8677d73eaf47511"),
-              ("libunwind.deb", "pool/main/libu/libunwind/libunwind8_1.8.1-0.1_amd64.deb", "db21a86dd05c93413f0ef36282a9c64d32410d240f332273a53be1408bec1f62"),
+              ("strace.deb", "pool/main/s/strace/strace_6.1-0.1_amd64.deb", "1942d086a6244a1a9643489d3b0aa604ac44b88991d6c69217a63a193671bd4f"),
+              ("libunwind.deb", "pool/main/libu/libunwind/libunwind8_1.6.2-3_amd64.deb", "7b297868682836e4c87be349f17e4a56bc287586e3576503e84a5cb5485ce925"),
           ]
           for name, location, digest in packages:
               with urllib.request.urlopen("https://deb.debian.org/debian/" + location, timeout=40) as response:

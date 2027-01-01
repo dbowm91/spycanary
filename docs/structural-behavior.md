@@ -30,8 +30,10 @@ known loader files in addition to the two test markers. It does not claim
 comprehensive observation of all host or process activity.
 
 The immutable image is built from the pinned structural toolchain and the
-same checksum-pinned strace and libunwind packages used in the existing
-behavior-capture fixture. The static analyzer and helper hashes are pinned
+checksum-pinned Debian 12-compatible [strace 6.1](https://packages.debian.org/da/bookworm/amd64/strace/download)
+and [libunwind8 1.6.2](https://packages.debian.org/bookworm/amd64/libunwind8/download)
+packages. The separate behavior-capture fixture uses Debian 13 packages, which
+are incompatible with this pinned structural image. The static analyzer and helper hashes are pinned
 and remain unchanged. The host verifies image identity and containment
 before execution. The capture binds the source, exact build manifest, actual
 tool/source hashes, each artifact's SHA-256 before analysis and before/after
