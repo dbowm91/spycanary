@@ -1,0 +1,68 @@
+name: Isolated generic synthetic ELF reachability
+on:
+  pull_request:
+    paths:
+      - 'tests/structural-generic/**'
+      - 'tests/structural-capture/capture.py'
+      - 'docs/structural-generic.md'
+      - '.github/workflows/structural-generic.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'tests/structural-generic/**'
+      - 'tests/structural-capture/capture.py'
+      - 'docs/structural-generic.md'
+      - '.github/workflows/structural-generic.yml'
+permissions:
+  contents: read
+jobs:
+  synthetic-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Build self-authored held-out fixtures only
+        run: |
+          set -euo pipefail
+          python3 tests/structural-generic/verify_cases.py --verify-sources
+          context="$(mktemp -d)"
+          trap 'rm -rf "$context"' EXIT
+          cp tests/structural-generic/{Dockerfile,analyzer.py,capture_cases.py,inputs.json,build-profile-v2.sh} "$context/"
+          cp -R tests/structural-generic/subjects "$context/"
+          test "$(sha256sum "$context/analyzer.py" | cut -d" " -f1)" = 0154e2067b8e3a24b263b8725684216b389804141130b3ad4b5d86ff5b496445
+          cp tests/structural-capture/capture.py "$context/"
+          docker pull python@sha256:60085124ee6bb2aa2597139f73c6c0715bba533b0ac3868420010ea099cae30a
+          docker build --network none --pull=false --tag spycanary-synthetic-generic-flow "$context"
+      - name: Verify containment and inspect held-out direct calls without executing subjects
+        run: |
+          set -euo pipefail
+          cid="$(docker create --network none --read-only --cap-drop ALL \
+            --security-opt no-new-privileges=true --pids-limit 32 \
+            --memory 128m --cpus 1 --user 65532:65532 \
+            --ulimit nofile=64:64 --tmpfs /tmp:rw,nosuid,nodev,noexec,size=4m,mode=1777 \
+            spycanary-synthetic-generic-flow)"
+          trap 'docker rm -f "$cid" >/dev/null' EXIT
+          docker inspect "$cid" | python3 -c '
+          import json, sys
+          doc = json.load(sys.stdin)[0]
+          config = doc["HostConfig"]
+          assert config["NetworkMode"] == "none" and config["ReadonlyRootfs"]
+          assert config["CapDrop"] == ["ALL"] and not config["CapAdd"]
+          assert config["SecurityOpt"] == ["no-new-privileges=true"]
+          assert not config["Privileged"] and not config["Binds"] and not config["Devices"]
+          assert not config["PortBindings"] and not config["PublishAllPorts"]
+          assert config["PidMode"] != "host" and config["IpcMode"] != "host"
+          assert config["PidsLimit"] == 32 and config["Memory"] == 128 * 1024 * 1024
+          assert config["NanoCpus"] == 1000000000
+          assert doc["Config"]["User"] == "65532:65532"
+          assert set(config["Tmpfs"]) == {"/tmp"}
+          assert all(m["Type"] == "tmpfs" and m["Destination"] == "/tmp" for m in doc["Mounts"])
+          print("container isolation configuration verified")
+          '
+          record="$(mktemp)"
+          trap 'docker rm -f "$cid" >/dev/null; rm -f "$record"' EXIT
+          timeout 60s docker start -a "$cid" > "$record"
+          test "$(docker wait "$cid")" = 0
+          python3 tests/structural-generic/verify_cases.py "$record"

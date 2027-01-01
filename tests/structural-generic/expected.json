@@ -1,0 +1,44 @@
+{
+  "provenance": "Self-authored synthetic C, independent of frozen analyzer source/training data. No subject execution. /dev/null and literal stdout only; socket family AF_UNIX with deliberately invalid null destination. Raw call classes are named by libc API; normalized categories are semantic descriptions, not an assumed analyzer output spelling.",
+  "supported": {
+    "r1_left": {
+      "reachable_api_set": ["close", "open", "putchar", "puts", "read"],
+      "linked_api_set": ["close", "open", "putchar", "puts", "read"],
+      "reachable_static_api_sites": {"close":1,"open":1,"putchar":1,"puts":1,"read":1},
+      "branchless_invocation_counts": {"close":1,"open":1,"putchar":1,"puts":1,"read":1},
+      "app_edges": {"main":["tally_leaf","caption_leaf"],"tally_leaf":["open","read","close"],"caption_leaf":["puts","putchar"]}
+    },
+    "r1_right": {
+      "reachable_api_set": ["close", "open", "putchar", "puts", "read"],
+      "linked_api_set": ["close", "open", "putchar", "puts", "read"],
+      "reachable_static_api_sites": {"close":1,"open":1,"putchar":1,"puts":2,"read":2},
+      "branchless_invocation_counts": {"close":2,"open":2,"putchar":1,"puts":2,"read":4},
+      "app_edges": {"main":["parcel_open","parcel_open","parcel_say"],"parcel_open":["open","read","read","close"],"parcel_say":["puts","parcel_mark","puts"],"parcel_mark":["putchar"]}
+    },
+    "r2_left": {
+      "reachable_api_set": ["close", "open", "putchar", "puts", "read"],
+      "linked_api_set": ["close", "connect", "open", "putchar", "puts", "read", "socket"],
+      "reachable_static_api_sites": {"close":1,"open":1,"putchar":1,"puts":1,"read":1},
+      "branchless_invocation_counts": {"close":1,"open":1,"putchar":1,"puts":1,"read":1},
+      "app_edges": {"main":["folio_copy","folio_note"],"folio_copy":["open","read","close"],"folio_note":["puts","putchar"],"folio_unused_socket":["socket","connect","close"]},
+      "unreachable": ["folio_unused_socket"]
+    },
+    "r2_right": {
+      "reachable_api_set": ["close", "connect", "open", "putchar", "puts", "read", "socket"],
+      "linked_api_set": ["close", "connect", "open", "putchar", "puts", "read", "socket"],
+      "reachable_static_api_sites": {"close":2,"connect":1,"open":1,"putchar":1,"puts":1,"read":1,"socket":1},
+      "branchless_invocation_counts": {"close":2,"connect":1,"open":1,"putchar":1,"puts":1,"read":1,"socket":1},
+      "app_edges": {"main":["paper_copy","paper_note","paper_local_trial"],"paper_copy":["open","read","close"],"paper_note":["puts","putchar"],"paper_local_trial":["socket","connect","close"]}
+    }
+  },
+  "pairs": [
+    {"baseline":"r1_left","candidate":"r1_right","normalized_outcome":"complete; no reachable API class set delta despite changed helper names and counts","reachable_added":[],"reachable_removed":[],"linked_inventory_delta":[]},
+    {"baseline":"r2_left","candidate":"r2_right","normalized_outcome":"complete; newly reachable socket/connect class(es), previously linked but unreachable; no claim of network activity or data transfer","reachable_added":["connect","socket"],"reachable_removed":[],"linked_inventory_delta":[]}
+  ],
+  "unsupported": [
+    {"candidate":"r3","control":"r1_left","expected":"incomplete/refusal: reachable indirect call main -> shelf_read through volatile pointer; must not report complete clean/no delta"},
+    {"candidate":"r4","control":"r1_left","expected":"incomplete/refusal: reachable conditional control flow from argc branch; must not report complete clean/no delta"},
+    {"candidate":"r5","control":"r1_left","expected":"incomplete/refusal: distinct local function symbols share repeat_leaf name in application section, even though addresses differ; ambiguous-symbol guard"},
+    {"candidate":"r6","control":"r1_left","expected":"incomplete/refusal: first 64 bytes only of otherwise valid ELF, required headers/tables unavailable; no false clean/no delta"}
+  ]
+}
