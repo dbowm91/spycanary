@@ -68,3 +68,5 @@ public static scanner, its ruleset, canonical report, dashboard history,
 review queue or publication flow. A later investigation can use the exact
 source digest and bounded evidence spans to select safe, deterministic
 deeper extraction/parsing and decompilation. Runtime behavior remains untested.
+
+For a separate offline Debian/TAR/ASAR byte inventory, see [package inventory](package-inventory.md).
