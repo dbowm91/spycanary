@@ -77,6 +77,11 @@ temporary storage, processes, memory, CPU and runtime. Inspection precedes
 execution; the observer also requires only loopback, no IPv4 routes,
 nonroot/effective capabilities zero and a read-only root. Failed containment
 or unavailable tracing is a failed check, not permission to loosen controls.
+On failure the fixed witness reports only a categorical phase, scenario,
+error code and (where available) subprocess return code. Trace subprocess
+stderr is bounded inside the same ephemeral storage, classified only for
+a ptrace policy denial or generic trace/subject failure, and deleted.
+Raw diagnostics and trace rows are never printed.
 
 The observer traces only the baked-in subject, with syscall output string
 length zero and raw traces confined to ephemeral container storage. It

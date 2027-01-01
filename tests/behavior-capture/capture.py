@@ -1,4 +1,5 @@
 """Independent trace witness for fixed synthetic subjects; no artifact runner."""
+import errno
 import hashlib
 import json
 import os
@@ -22,36 +23,79 @@ EXIT = re.compile(r"^\+\+\+ exited with (\d+) \+\+\+$")
 READ = re.compile(r"^read\(\d+<([^>]+)>,.*\)\s+=\s+(\d+)$")
 
 
+class CaptureFailure(RuntimeError):
+    def __init__(self, code, stage=None, return_code=None):
+        self.code = code
+        self.stage = stage
+        self.return_code = return_code
+        super().__init__(code)
+
+
+def safe_failure(stage, scenario, exc):
+    if isinstance(exc, CaptureFailure):
+        code = exc.code
+        stage = exc.stage or stage
+        return_code = exc.return_code
+    elif isinstance(exc, subprocess.TimeoutExpired):
+        code, return_code = "subprocess_timeout", None
+    elif isinstance(exc, OSError):
+        code, return_code = "os_" + errno.errorcode.get(exc.errno, "UNKNOWN"), None
+    elif isinstance(exc, AssertionError):
+        code, return_code = "self_test_assertion", None
+    elif isinstance(exc, UnicodeError):
+        code, return_code = "invalid_trace_encoding", None
+    elif isinstance(exc, ValueError):
+        code, return_code = "invalid_normalized_data", None
+    elif isinstance(exc, (AttributeError, KeyError, TypeError)):
+        code, return_code = {AttributeError: "attribute_error", KeyError: "key_error",
+                             TypeError: "type_error"}.get(type(exc), "unexpected_failure"), None
+    else:
+        code, return_code = "unexpected_failure", None
+    return {"source_kind": "isolated_first_party_synthetic_witness", "status": "failed",
+            "stage": stage, "scenario": scenario, "code": code, "return_code": return_code}
+
+
+def trace_failure(stderr, return_code, trace_exists):
+    value = stderr.lower()
+    if (b"ptrace" in value or b"ptrace_" in value) and (
+        b"operation not permitted" in value or b"permission denied" in value
+    ):
+        return CaptureFailure("ptrace_policy_denied", "trace_execution", return_code)
+    if not trace_exists:
+        return CaptureFailure("trace_missing", "trace_execution", return_code)
+    return CaptureFailure("trace_or_subject_nonzero", "trace_execution", return_code)
+
+
 def trace_events(raw):
     if not 0 < len(raw) <= MAX_TRACE:
-        raise ValueError("trace bound")
+        raise CaptureFailure("trace_bound")
     events, ids, live, pending = [], {}, set(), {}
     sends = 0
 
     def emit(kind, pid, **fields):
         if len(events) >= 2048:
-            raise ValueError("event bound")
+            raise CaptureFailure("event_bound")
         events.append(dict(seq=len(events) + 1, kind=kind, process=ids[pid], **fields))
 
     for line in raw.decode("utf-8", errors="strict").splitlines():
         match = LINE.fullmatch(line)
         if not match:
-            raise ValueError("unrecognized trace row")
+            raise CaptureFailure("unrecognized_trace_row")
         pid, call = int(match[1]), match[2]
         if call.endswith("<unfinished ...>"):
             if pid in pending:
-                raise ValueError("duplicate unfinished syscall")
+                raise CaptureFailure("duplicate_unfinished_syscall")
             pending[pid] = call.removesuffix("<unfinished ...>").rstrip()
             continue
         if call.startswith("<... "):
             resumed = re.fullmatch(r"<\.\.\. (\w+) resumed>(.*)", call)
             previous = pending.pop(pid, None)
             if resumed is None or previous is None or not previous.startswith(resumed[1] + "("):
-                raise ValueError("unmatched syscall")
+                raise CaptureFailure("unmatched_syscall")
             call = previous + resumed[2]
         if not ids:
             if not call.startswith("execve(") or not call.endswith("= 0"):
-                raise ValueError("missing root execution")
+                raise CaptureFailure("missing_root_execution")
             ids[pid] = 1
             live.add(pid)
             emit("process_start", pid, parent=None)
@@ -60,7 +104,7 @@ def trace_events(raw):
         if creation:
             child = int(creation[1])
             if pid not in live or child in ids:
-                raise ValueError("invalid child ownership")
+                raise CaptureFailure("invalid_child_ownership")
             ids[child] = len(ids) + 1
             live.add(child)
             emit("process_start", child, parent=ids[pid])
@@ -68,22 +112,22 @@ def trace_events(raw):
         ended = EXIT.fullmatch(call)
         if ended:
             if pid not in live or ended[1] != "0":
-                raise ValueError("unexpected exit")
+                raise CaptureFailure("unexpected_exit")
             emit("process_exit", pid)
             live.remove(pid)
             continue
         file_read = READ.fullmatch(call)
         if file_read and file_read[1] in (PRIVATE, PUBLIC):
             if pid not in live:
-                raise ValueError("unowned read")
+                raise CaptureFailure("unowned_read")
             emit("file_read", pid, category="synthetic_private_file" if file_read[1] == PRIVATE else "synthetic_public_file",
                  outcome="succeeded", bytes_read=int(file_read[2]))
             continue
         if call.startswith("read(") and (PRIVATE in call or PUBLIC in call):
-            raise ValueError("unclassified fixture read")
+            raise CaptureFailure("unclassified_fixture_read")
         if call.startswith("connect("):
             if pid not in live:
-                raise ValueError("unowned connection")
+                raise CaptureFailure("unowned_connection")
             local = 'sin_port=htons(24680)' in call and 'inet_addr("127.0.0.1")' in call
             nonlocal_ = 'sin_port=htons(9)' in call and 'inet_addr("192.0.2.1")' in call
             if local and re.search(r"\)\s+=\s+0$", call):
@@ -91,14 +135,14 @@ def trace_events(raw):
             elif nonlocal_ and re.search(r"\)\s+=\s+-1 (?:ENETUNREACH|EHOSTUNREACH|EACCES|EPERM)\b", call):
                 emit("connect", pid, endpoint="nonlocal_denied", outcome="denied")
             else:
-                raise ValueError("unclassified connection")
+                raise CaptureFailure("unclassified_connection")
         elif call.startswith("sendto("):
             sent = re.search(r"\)\s+=\s+(\d+)$", call)
             if pid not in live or not sent:
-                raise ValueError("unclassified send")
+                raise CaptureFailure("unclassified_send")
             sends += int(sent[1])
     if live or pending or not events:
-        raise ValueError("incomplete trace")
+        raise CaptureFailure("incomplete_trace")
     return events, sends
 
 
@@ -114,6 +158,12 @@ def parser_self_test():
     events, sends = trace_events(raw)
     assert [e["kind"] for e in events] == ["process_start", "file_read", "process_start", "connect", "process_exit", "process_exit"]
     assert events[3]["process"] == 2 and sends == 0
+    failure = safe_failure("trace_parser", "send", OSError(13, "private-path-should-not-appear"))
+    assert failure["code"] == "os_EACCES" and "private-path" not in json.dumps(failure)
+    failure = safe_failure("trace_execution", "send", trace_failure(
+        b"strace: ptrace(PTRACE_TRACEME): Operation not permitted", 1, False))
+    assert failure["code"] == "ptrace_policy_denied" and failure["return_code"] == 1
+    assert trace_failure(b"some private message", 2, True).code == "trace_or_subject_nonzero"
     for malformed in (
         raw.replace(b"+++ exited with 0 +++", b"+++ exited with 1 +++"),
         raw.replace(b"127.0.0.1", b"127.0.0.2"),
@@ -122,7 +172,7 @@ def parser_self_test():
     ):
         try:
             trace_events(malformed)
-        except ValueError:
+        except CaptureFailure:
             pass
         else:
             raise AssertionError("bad trace accepted")
@@ -130,24 +180,25 @@ def parser_self_test():
 
 def assert_containment():
     if os.getuid() != 65532 or os.getgid() != 65532:
-        raise RuntimeError("nonroot required")
+        raise CaptureFailure("nonroot_required")
     status = Path("/proc/self/status").read_text()
     if not re.search(r"^CapEff:\s+0+$", status, re.M) or not re.search(r"^NoNewPrivs:\s+1$", status, re.M):
-        raise RuntimeError("unexpected process permissions")
+        raise CaptureFailure("unexpected_process_permissions")
     if set(os.listdir("/sys/class/net")) != {"lo"}:
-        raise RuntimeError("unexpected network interface")
+        raise CaptureFailure("unexpected_network_interface")
     if len(Path("/proc/net/route").read_text().splitlines()) != 1:
-        raise RuntimeError("unexpected route")
+        raise CaptureFailure("unexpected_route")
     if any(Path(path).exists() for path in ("/workspace", "/github", "/var/run/docker.sock")):
-        raise RuntimeError("unexpected host path")
+        raise CaptureFailure("unexpected_host_path")
     if not os.statvfs("/").f_flag & os.ST_RDONLY:
-        raise RuntimeError("root filesystem is writable")
+        raise CaptureFailure("root_filesystem_is_writable")
 
 
 def execute(scenario):
     if scenario not in SCENARIOS:
-        raise ValueError("fixed fixture only")
+        raise CaptureFailure("fixed_fixture_only")
     trace = Path("/tmp/trace")
+    trace_stderr = Path("/tmp/trace-stderr")
     sink = socket.socket()
     sink.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     sink.bind(LOCAL)
@@ -166,7 +217,7 @@ def execute(scenario):
                         break
                     data.extend(chunk)
                     if len(data) > 64:
-                        raise RuntimeError("sink bound")
+                        raise CaptureFailure("sink_bound")
                 receipt.append(bytes(data))
         except TimeoutError:
             receipt.append(None)
@@ -176,47 +227,65 @@ def execute(scenario):
     worker = threading.Thread(target=receive)
     if scenario != "nonlocal-denied":
         worker.start()
+    stage = "trace_execution"
     try:
-        with open(os.devnull, "wb") as discard:
+        with open(os.devnull, "wb") as discard, trace_stderr.open("wb") as errors:
             proc = subprocess.run(
                 ["/usr/bin/strace", "-f", "-q", "-yy", "-s", "0",
                  "-e", "trace=execve,clone,clone3,fork,vfork,read,connect,sendto,exit,exit_group",
                  "-e", "signal=none", "-o", str(trace), sys.executable, "-I", "-B",
                  "/opt/capture/subject.py", scenario],
-                stdout=discard, stderr=discard, timeout=6, check=False,
+                stdout=discard, stderr=errors, timeout=6, check=False,
                 env={"PATH": "/usr/local/bin:/usr/bin", "LANG": "C"},
             )
         if scenario != "nonlocal-denied":
             worker.join(9)
             if worker.is_alive():
-                raise RuntimeError("sink timeout")
+                raise CaptureFailure("sink_timeout")
         if proc.returncode != 0 or not trace.is_file():
-            raise RuntimeError("trace execution unavailable")
+            with trace_stderr.open("rb") as errors:
+                detail = errors.read(4096)
+            raise trace_failure(detail, proc.returncode, trace.is_file())
+        stage = "trace_parser"
         with trace.open("rb") as stream:
             raw = stream.read(MAX_TRACE + 1)
         events, sends = trace_events(raw)
+        stage = "normalization"
         encoded = json.dumps({
             "schema_version": 1, "source_kind": "synthetic_fixture",
             "declared_subject_sha256": hashlib.sha256(Path("/opt/capture/subject.py").read_bytes()).hexdigest(),
             "events": events,
         }, sort_keys=True, separators=(",", ":")).encode()
         normalized = normalize(encoded)
+        stage = "fixture_proof"
         expect_lead = scenario in ("send", "connect-only", "nonlocal-denied")
         if bool(normalized["temporal_leads"]) != expect_lead:
-            raise RuntimeError("temporal control mismatch")
-        if sum(event["kind"] == "file_read" for event in events) != 1 or sum(event["kind"] == "connect" for event in events) != 1:
-            raise RuntimeError("missing exact read/connect observation")
+            raise CaptureFailure("temporal_control_mismatch")
+        reads = [event for event in events if event["kind"] == "file_read"]
+        connects = [event for event in events if event["kind"] == "connect"]
+        if len(reads) != 1 or len(connects) != 1:
+            raise CaptureFailure("missing_exact_read_connect_observation")
+        want_private = scenario != "public-read"
+        want_category = "synthetic_private_file" if want_private else "synthetic_public_file"
+        want_bytes = len(PAYLOAD) if want_private else len(b"synthetic-public-fixture")
+        if (reads[0]["category"], reads[0]["bytes_read"], reads[0]["process"]) != (want_category, want_bytes, 1):
+            raise CaptureFailure("wrong_read_evidence")
+        want_process = 2 if scenario == "child-connect" else 1
+        want_endpoint = "nonlocal_denied" if scenario == "nonlocal-denied" else "controlled_local"
+        want_outcome = "denied" if scenario == "nonlocal-denied" else "succeeded"
+        if (connects[0]["process"], connects[0]["endpoint"], connects[0]["outcome"]) != (want_process, want_endpoint, want_outcome):
+            raise CaptureFailure("wrong_connection_evidence")
         expected_count = 2 if scenario == "child-connect" else 1
         if sum(event["kind"] == "process_start" for event in events) != expected_count or sum(event["kind"] == "process_exit" for event in events) != expected_count:
-            raise RuntimeError("missing process observation")
+            raise CaptureFailure("missing_process_observation")
         if scenario == "send":
             if receipt != [PAYLOAD] or sends != len(PAYLOAD):
-                raise RuntimeError("local transfer mismatch")
+                raise CaptureFailure("local_transfer_mismatch")
         elif scenario == "nonlocal-denied":
             if receipt or sends or not any(e.get("endpoint") == "nonlocal_denied" for e in events):
-                raise RuntimeError("denied control mismatch")
+                raise CaptureFailure("denied_control_mismatch")
         elif receipt != [b""] or sends:
-            raise RuntimeError("unexpected payload")
+            raise CaptureFailure("unexpected_payload")
         return {
             "scenario": scenario, "raw_trace_sha256": hashlib.sha256(raw).hexdigest(),
             "normalized_fixture_sha256": normalized["fixture_sha256"],
@@ -226,26 +295,38 @@ def execute(scenario):
             "local_sink_sha256": hashlib.sha256(receipt[0]).hexdigest() if receipt else None,
             "source_kind": "isolated_first_party_synthetic_witness",
         }
+    except Exception as exc:
+        # Neither trace rows nor subprocess diagnostic text leave the container.
+        failure = safe_failure(stage, scenario, exc)
+        raise CaptureFailure(failure["code"], failure["stage"], failure["return_code"]) from None
     finally:
         sink.close()
         if worker.is_alive():
             worker.join(10)
         trace.unlink(missing_ok=True)
+        trace_stderr.unlink(missing_ok=True)
 
 
 def main():
-    assert_containment()
-    parser_self_test()
-    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_TRACE, MAX_TRACE))
-    Path(PRIVATE).write_bytes(PAYLOAD)
-    Path(PUBLIC).write_bytes(b"synthetic-public-fixture")
-    for scenario in SCENARIOS:
-        print(json.dumps(execute(scenario), sort_keys=True, separators=(",", ":")), flush=True)
+    stage = "containment"
+    scenario = None
+    try:
+        assert_containment()
+        stage = "parser_self_test"
+        parser_self_test()
+        stage = "fixture_preparation"
+        resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_TRACE, MAX_TRACE))
+        Path(PRIVATE).write_bytes(PAYLOAD)
+        Path(PUBLIC).write_bytes(b"synthetic-public-fixture")
+        for scenario in SCENARIOS:
+            stage = "scenario_setup"
+            print(json.dumps(execute(scenario), sort_keys=True, separators=(",", ":")), flush=True)
+        return 0
+    except Exception as exc:
+        print(json.dumps(safe_failure(stage, scenario, exc), sort_keys=True, separators=(",", ":")),
+              file=sys.stderr, flush=True)
+        return 1
 
 
 if __name__ == "__main__":
-    try:
-        main()
-    except Exception:
-        print("isolated synthetic capture failed closed", file=sys.stderr)
-        sys.exit(1)
+    sys.exit(main())
