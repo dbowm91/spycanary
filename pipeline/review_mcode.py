@@ -12,6 +12,8 @@ from review_worker import MAX_PACKET, MAX_RESULT, private_write, scanner_output
 MAX_WRAPPER = 32 * 1024
 MAX_PROMPT = MAX_PACKET + 4096
 MAX_STEPS = 12
+LEGACY_COMPLETION = "legacy-string"
+MCODE_093_COMPLETION = "mcode-0.9.3-custom-openai"
 TOKEN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}/[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}\Z")
 HASH = re.compile(r"[0-9a-f]{64}\Z")
@@ -95,12 +97,28 @@ class LocalProfile:
     cwd: Path
     data_dir: Path
     schema: Path
+    completion_format: str = LEGACY_COMPLETION
 
     def __post_init__(self):
-        require(type(self.model) is str and MODEL.fullmatch(self.model) is not None,
+        require(type(self.model) is str and 0<len(self.model)<=386,
                 "explicit provider/model required")
-        require(_token(self.expected_provider) and _token(self.expected_model),
-                "explicit expected result identity required")
+        if self.completion_format!=MCODE_093_COMPLETION:
+            require(MODEL.fullmatch(self.model) is not None,"explicit provider/model required")
+        require(_token(self.expected_provider),"explicit expected result identity required")
+        if self.completion_format==MCODE_093_COMPLETION:
+            require(type(self.expected_model) is str and 0<len(self.expected_model)<=257
+                    and len(self.expected_model.split("/"))<=2
+                    and all(_token(part) for part in self.expected_model.split("/")),
+                    "explicit expected result identity required")
+        else:
+            require(_token(self.expected_model),"explicit expected result identity required")
+        require(self.completion_format in (LEGACY_COMPLETION,MCODE_093_COMPLETION),
+                "unknown completion contract")
+        if self.completion_format==MCODE_093_COMPLETION:
+            require(self.expected_provider.startswith("custom_provider:")
+                    and _token(self.expected_provider.removeprefix("custom_provider:"))
+                    and self.model==self.expected_provider+"/"+self.expected_model,
+                    "exact custom provider model required")
         _physical(self.executable)
         require(os.access(self.executable,os.X_OK),"local executable required")
         _physical(self.cwd,directory=True,private=True)
@@ -129,6 +147,7 @@ class ReviewPlan:
     report_sha256: str
     expected_provider: str
     expected_model: str
+    completion_format: str = LEGACY_COMPLETION
     execution_enabled: bool = field(default=False,init=False)
 
 
@@ -186,7 +205,49 @@ def build_plan(profile, packet, scanner, private, checkpoint=None):
           "--permission","smart","--timeout","10m","--max-steps",str(MAX_STEPS),
           "--output-format","json","--output-schema",str(profile.schema),"--no-ptc")
     _checkpoint(checkpoint)
-    return ReviewPlan(argv,prompt,profile.cwd,profile.data_dir,packet_hash,report_hash,profile.expected_provider,profile.expected_model)
+    return ReviewPlan(argv,prompt,profile.cwd,profile.data_dir,packet_hash,report_hash,profile.expected_provider,profile.expected_model,profile.completion_format)
+
+
+def _usage(value):
+    require(type(value) is dict and value.keys()=={"totalTokens","inputTokens","outputTokens"}
+            and all(type(v) is int and 0<=v<=2**63-1 for v in value.values()),
+            "invalid completion usage")
+
+
+def _legacy_result(plan, value):
+    model=value["model"]
+    require(type(model) is dict and model.keys()=={"providerId","modelId"}
+            and type(model["providerId"]) is str and type(model["modelId"]) is str
+            and (model["providerId"],model["modelId"])==(plan.expected_provider,plan.expected_model),
+            "review model identity mismatch")
+    if "usage" in value:
+        _usage(value["usage"])
+    require(type(value["output"]) is str,"invalid completion output")
+    try:
+        return value["output"].encode("utf-8")
+    except UnicodeError:
+        raise ContractError("invalid completion output") from None
+
+
+def _modern_result(plan, value):
+    identity={"providerId":plan.expected_provider,"modelId":plan.expected_model,
+              "variant":"thinking","providerSource":"custom_provider",
+              "providerKind":"custom","protocol":"openai-completions"}
+    require(plan.expected_provider.startswith("custom_provider:")
+            and value["requestedModel"]==identity
+            and value["model"]=={**identity,"structuredOutputMode":"native_strict"},
+            "review model identity mismatch")
+    require(value["usageSource"]=="completed_responses"
+            and value["usageIncomplete"] is False
+            and value["usageTotalIncludesCacheRead"] is True,
+            "invalid completion usage provenance")
+    _usage(value["usage"])
+    require(type(value["output"]) is dict,"invalid completion output")
+    try:
+        return json.dumps(value["output"],sort_keys=True,separators=(",",":"),
+                          ensure_ascii=False,allow_nan=False).encode("utf-8")
+    except (ValueError,UnicodeError,RecursionError,OverflowError):
+        raise ContractError("invalid completion output") from None
 
 
 def parse_completion(plan, exit_code, stdout, packet, scanner, private, checkpoint=None):
@@ -197,8 +258,16 @@ def parse_completion(plan, exit_code, stdout, packet, scanner, private, checkpoi
     require(type(exit_code) is int and exit_code==0,"review process unsuccessful")
     value=decode(stdout,MAX_WRAPPER)
     required={"schemaVersion","type","runId","sessionId","turnId","status","output","model","durationMs"}
-    require(type(value) is dict and required<=value.keys()
-            and value.keys()<=required|{"usage"},"invalid completion fields")
+    require(type(value) is dict,"invalid completion fields")
+    if plan.completion_format==LEGACY_COMPLETION:
+        require(required<=value.keys() and value.keys()<=required|{"usage"},
+                "invalid completion fields")
+    elif plan.completion_format==MCODE_093_COMPLETION:
+        require(value.keys()==required|{"requestedModel","usage","usageSource",
+                                      "usageIncomplete","usageTotalIncludesCacheRead"},
+                "invalid completion fields")
+    else:
+        raise ContractError("unknown completion contract")
     require(type(value["schemaVersion"]) is int and value["schemaVersion"]==1
             and value["type"]=="exec.result" and value["status"]=="succeeded",
             "invalid completion status")
@@ -206,21 +275,8 @@ def parse_completion(plan, exit_code, stdout, packet, scanner, private, checkpoi
             "invalid completion identity")
     require(type(value["durationMs"]) is int and 0<=value["durationMs"]<=600_000,
             "invalid completion duration")
-    model=value["model"]
-    require(type(model) is dict and model.keys()=={"providerId","modelId"}
-            and type(model["providerId"]) is str and type(model["modelId"]) is str
-            and (model["providerId"],model["modelId"])==(plan.expected_provider,plan.expected_model),
-            "review model identity mismatch")
-    if "usage" in value:
-        usage=value["usage"]
-        require(type(usage) is dict and usage.keys()=={"totalTokens","inputTokens","outputTokens"}
-                and all(type(v) is int and 0<=v<=2**63-1 for v in usage.values()),
-                "invalid completion usage")
-    require(type(value["output"]) is str,"invalid completion output")
-    try:
-        result=value["output"].encode("utf-8")
-    except UnicodeError:
-        raise ContractError("invalid completion output") from None
+    result=(_legacy_result(plan,value) if plan.completion_format==LEGACY_COMPLETION
+            else _modern_result(plan,value))
     decode(result,MAX_RESULT)
     require(type(packet) is bytes and plan.prompt==POLICY+packet,
             "review packet changed")

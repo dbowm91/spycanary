@@ -160,10 +160,26 @@ caller-supplied arguments, attachments or session reuse are supported.
 The data-directory path is retained for a future isolated broker; the
 module does not set environment variables or launch a process.
 
-Supplied synthetic completion bytes must fit within 32 KiB and give exactly
-the recognized version-1 result shape, zero process exit code, succeeded
-status, explicit matching provider/model identities and bounded duration.
-The nested final answer must fit within 16 KiB. Duplicate keys, unknown
+Supplied synthetic completion bytes must fit within 32 KiB, zero process
+exit code, succeeded status and bounded duration. Select one local completion
+contract explicitly; no automatic fallback occurs. The original
+`legacy-string` contract (the default for existing rehearsal callers) retains
+its string output and independent expected result identities.
+
+`mcode-0.9.3-custom-openai` accepts only the exact observed synthetic custom
+OpenAI-completions version-1 result. Set the local expected provider ID and
+model ID, and require the selected CLI model to equal their exact concatenation
+with `/`; nested model IDs with two bounded segments are supported. Both
+requested and effective identities must agree, including the observed
+`thinking` variant, custom provider source/kind, completion protocol and
+`native_strict` structured output mode. The exact usage fields and observed
+usage provenance are required; other variants or fields fail closed until
+separately qualified. This contract requires a JSON object as final output,
+which is deterministically serialized as sorted-key compact UTF-8 JSON with
+nonfinite values rejected before the independent Rust validation. The legacy
+string contract accepts neither the modern envelope nor the object, and the
+modern parser accepts no mixed or legacy shape. The nested final answer must
+fit within 16 KiB. Duplicate keys, unknown
 fields, invalid JSON, mismatched identity or runtime conclusions fail closed.
 The Rust validator then checks the exact packet/result and evidence references
 again. Only its structural-validation receipt is returned. Raw output and
@@ -177,7 +193,7 @@ The command grammar is based on the official [headless interface](https://code.m
 and [permission and data-directory guidance](https://code.minimax.io/docs/cli/security).
 The `smart` policy is not a no-tools mode; the prompt is not containment.
 A separate reviewed OS confinement and credential/inference transport design,
-an exact installed-version integration check, bounded process supervision,
+separately qualified real inference transport, bounded process supervision,
 and reservation/receipt integration are required before any real harness can
 be enabled. The private local result is not a public finding or authorization
 to publish.
