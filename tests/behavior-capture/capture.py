@@ -75,9 +75,14 @@ def connection_failure_code(call):
         "deniedport" if "sin_port=htons(9)" in call else "otherport")
     address = "localaddr" if 'inet_addr("127.0.0.1")' in call else (
         "deniedaddr" if 'inet_addr("192.0.2.1")' in call else "otheraddr")
+    if family == "unix":
+        address = "nscd" if ('sun_path="/var/run/nscd/socket"' in call or
+                             'sun_path="/run/nscd/socket"' in call) else "otherunix"
     outcome = "zero" if re.search(r"=\s*0\s*$", call) else (
         "denied" if re.search(r"=\s*-1 (?:ENETUNREACH|EHOSTUNREACH|EACCES|EPERM)\b", call) else (
-            "inprogress" if re.search(r"=\s*-1 EINPROGRESS\b", call) else "otherresult"))
+            "inprogress" if re.search(r"=\s*-1 EINPROGRESS\b", call) else (
+                "absent" if re.search(r"=\s*-1 ENOENT\b", call) else (
+                    "refused" if re.search(r"=\s*-1 ECONNREFUSED\b", call) else "otherresult"))))
     return "_".join(("unclassified_connection", family, port, address, outcome))
 
 
@@ -182,6 +187,7 @@ def parser_self_test():
     code = connection_failure_code('connect(3, {sa_family=AF_INET, sin_port=htons(24680), sin_addr=inet_addr("private-address")}, 16) = 0')
     assert code == "unclassified_connection_ipv4_localport_otheraddr_zero"
     assert "private-address" not in code
+    assert connection_failure_code('connect(3, {sa_family=AF_UNIX, sun_path="/var/run/nscd/socket"}, 110) = -1 ENOENT (No such file or directory)') == "unclassified_connection_unix_otherport_nscd_absent"
     for malformed in (
         raw.replace(b"+++ exited with 0 +++", b"+++ exited with 1 +++"),
         raw.replace(b"127.0.0.1", b"127.0.0.2"),
@@ -251,10 +257,10 @@ def execute(scenario):
             proc = subprocess.run(
                 ["/usr/bin/strace", "-f", "-q", "-yy", "-s", "0",
                  "-e", "trace=execve,clone,clone3,fork,vfork,read,connect,sendto,exit,exit_group",
-                 "-e", "signal=none", "-o", str(trace), sys.executable, "-I", "-B",
+                 "-e", "signal=none", "-o", str(trace), sys.executable, "-I", "-B", "-S",
                  "/opt/capture/subject.py", scenario],
                 stdout=discard, stderr=errors, timeout=6, check=False,
-                env={"PATH": "/usr/local/bin:/usr/bin", "LANG": "C"},
+                env={"PATH": "/usr/local/bin:/usr/bin", "LANG": "C", "HOME": "/tmp"},
             )
         if scenario != "nonlocal-denied":
             worker.join(9)
