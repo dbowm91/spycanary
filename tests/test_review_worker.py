@@ -9,6 +9,7 @@ import sys
 import time
 import tarfile
 import tempfile
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -17,8 +18,9 @@ sys.path.insert(0,str(ROOT/"pipeline"))
 from public_audit import project,validate_record,write_data
 from discover_npm import canonical
 from review_queue import compile_queue,validate_queue,encode_queue,job_identity
+import review_worker
 from review_worker import Ledger,poll_once,run_fixture,bounded_process,config,prepare_fixture,scanner_output,prepare_verified_members
-from review_daemon import SnapshotLedger
+from review_daemon import SnapshotLedger, SnapshotRefresh, REF_URL, RAW_ROOT, run_supervised_fixture
 
 PROFILE="owner-local-review-v1"
 ARTIFACT="fixture-linux-x64-package-members"
@@ -235,6 +237,99 @@ class Tests(unittest.TestCase):
                 self.assertFalse(snapshot.complete_fixture(lease,self.archive,SCANNER,401))
         finally:
             snapshot.close()
+
+    def test_supervised_fixture_refreshes_archive_and_fences_scanner(self):
+        job=self.jobs[0]
+        args=(job["job_id"],"fixture-model-v1","1"*64,"2"*64)
+        record=(self.data/"records"/(ARTIFACT+"--1.0.0.json")).read_bytes()
+        for mode in ("renew","revoke","stall","expire","pending"):
+            with self.subTest(mode=mode):
+                snapshot=SnapshotLedger(self.root/("supervisor-"+mode),SETTINGS)
+                ticks=[160,0]
+                release=threading.Event()
+                entered=threading.Event()
+                owner=threading.get_ident()
+                calls=[]
+                commit="b"*40
+                root=RAW_ROOT+commit+"/"
+                def fetch(url,maximum,deadline):
+                    self.assertNotEqual(threading.get_ident(),owner)
+                    calls.append(url)
+                    entered.set()
+                    if mode in ("stall","pending") and not release.wait(30):
+                        raise TimeoutError()
+                    if url==REF_URL:
+                        return canonical({"ref":"refs/heads/main","object":{"type":"commit","sha":commit}})
+                    values={
+                        root+"docs/api/v1/review-jobs.json":
+                            encode_queue([] if mode=="revoke" else [job]),
+                        root+"pipeline/review-policy.json":
+                            canonical({**self.policy,"enabled":mode!="revoke"}),
+                        root+"docs/data/records/"+ARTIFACT+"--1.0.0.json":record,
+                    }
+                    return values[url]
+                refresh=SnapshotRefresh(snapshot,SETTINGS,fetch,lambda:ticks[1])
+                def clock():
+                    if refresh.worker is not None:
+                        if mode in ("renew","revoke"):
+                            refresh.worker.join(5)
+                            self.assertFalse(refresh.worker.is_alive())
+                        elif mode=="stall":
+                            self.assertTrue(entered.wait(5))
+                            ticks[1]=181
+                    return ticks[0]
+                original_archive=review_worker.prepare_verified_members
+                original_scanner=review_worker.scanner_output
+                scanner_calls=[]
+                def archive(*a,**kw):
+                    if mode=="renew":
+                        ticks[0]=190
+                    return original_archive(*a,**kw)
+                def scanner(*a,**kw):
+                    scanner_calls.append(a[1][0])
+                    if mode in ("revoke","stall","pending"):
+                        ticks[0]=190
+                    elif mode=="expire":
+                        ticks[0]=400
+                    if mode=="renew":
+                        self.assertEqual(snapshot.meta("commit"),commit)
+                        ticks[0]=251
+                    return original_scanner(*a,**kw)
+                try:
+                    snapshot.reconcile("a"*40,[job],100)
+                    with patch("review_worker.prepare_verified_members",side_effect=archive), \
+                         patch("review_worker.scanner_output",side_effect=scanner):
+                        accepted=run_supervised_fixture(refresh,*args,self.archive,SCANNER,clock)
+                    self.assertEqual(accepted,mode=="renew")
+                    count=snapshot.connection.execute("SELECT COUNT(*) FROM fixture_receipts").fetchone()[0]
+                    self.assertEqual(count,int(accepted))
+                    self.assertEqual(snapshot.connection.execute(
+                        "SELECT COUNT(*) FROM execution_leases WHERE nonce IS NOT NULL").fetchone()[0],0)
+                    self.assertEqual(list(snapshot.root.glob("snapshot-fixture-*")),[])
+                    self.assertTrue(scanner_calls)
+                    if accepted:
+                        self.assertEqual(scanner_calls,["scan","review","review"])
+                        self.assertEqual(snapshot.meta("checked_at"),"190")
+                        receipt=snapshot.connection.execute(
+                            "SELECT receipt FROM fixture_receipts").fetchone()[0]
+                        self.assertEqual(json.loads(receipt)["report_sha256"],job["report_sha256"])
+                    elif mode=="revoke":
+                        self.assertEqual(snapshot.summary(190)["revoked"],1)
+                    elif mode=="stall":
+                        self.assertEqual(snapshot.meta("status"),"stale_error")
+                        self.assertTrue(refresh.worker.is_alive())
+                        worker=refresh.worker
+                        self.assertEqual(refresh.step(191),"stale_error")
+                        self.assertIs(refresh.worker,worker)
+                    elif mode=="pending":
+                        self.assertTrue(refresh.worker.is_alive())
+                    if mode!="expire":
+                        self.assertTrue(calls)
+                finally:
+                    release.set()
+                    if refresh.worker:
+                        refresh.worker.join(5)
+                    snapshot.close()
 
     def test_snapshot_fixture_rejects_tampering_and_revocation(self):
         job=self.jobs[0]

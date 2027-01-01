@@ -379,9 +379,10 @@ class SnapshotLedger:
             (lease["execution_id"], lease["nonce"], canonical(lease["contract"]),
              lease["attempt"], canonical(lease["job"]))).fetchone() is not None
 
-    def complete_fixture(self, lease, archive, scanner, now=None):
+    def complete_fixture(self, lease, archive, scanner, now=None, *, checkpoint=None,
+                         clock=None):
         """Reproduce and validate the fixed offline fixture; atomically retain private bytes."""
-        clock = time.time if now is None else lambda: now
+        clock = clock if clock is not None else (time.time if now is None else lambda: now)
         db = self.connection
         db.execute("BEGIN IMMEDIATE")
         try:
@@ -394,7 +395,12 @@ class SnapshotLedger:
             return False
         job = lease["job"]
         with tempfile.TemporaryDirectory(prefix="snapshot-fixture-", dir=self.root) as temp:
-            prepared, validated = prepare_fixture(job, archive, scanner.resolve(strict=True), Path(temp))
+            if checkpoint is None:
+                prepared, validated = prepare_fixture(job, archive, scanner.resolve(strict=True), Path(temp))
+            else:
+                prepared, validated = prepare_fixture(
+                    job, archive, scanner.resolve(strict=True), Path(temp),
+                    scanner_checkpoint=checkpoint, archive_checkpoint=checkpoint)
             packet = (prepared / "packet.json").read_bytes()
             result = (prepared / "result.json").read_bytes()
             validation = (prepared / "validation.json").read_bytes()
@@ -415,6 +421,8 @@ class SnapshotLedger:
                 "adapter": FAKE_ADAPTER, "mode": "synthetic_fixture",
                 "publication": False, "human_review_required": True
             })
+            if checkpoint is not None and not checkpoint(final=True):
+                return False
             db.execute("BEGIN IMMEDIATE")
             try:
                 if not self._current_fixture(lease, int(clock())):
@@ -516,10 +524,49 @@ class SnapshotRefresh:
         self.worker = worker
         return "pending"
 
-    def checkpoint(self, lease, now):
+    def checkpoint(self, lease, now, *, final=False):
         """Drive refresh and renew only the current reservation on the owner."""
-        self.step(now)
-        return self.ledger.heartbeat_fixture(lease, now)
+        status = self.step(now)
+        current = self.ledger.heartbeat_fixture(lease, now)
+        # Never accept output while an already-due refresh remains unresolved.
+        return current and (not final or status in ("idle", "updated"))
+
+
+def run_supervised_fixture(refresh, job_id, model, prompt_sha256, skill_sha256,
+                           archive, scanner, clock=time.time):
+    """Run one explicit synthetic fixture on the ledger owner thread.
+
+    The refresh object must survive retries so stalled fetches retain their slot.
+    No execution is added to the poll-only daemon entry point.
+    """
+    ledger = refresh.ledger
+    now = int(clock())
+    refresh.step(now)
+    lease = ledger.claim_fixture(job_id, model, prompt_sha256, skill_sha256, now)
+    if lease is None:
+        return False
+    accepted = False
+    lost = False
+
+    def checkpoint(final=False):
+        nonlocal lost
+        if lost:
+            return False
+        lost = not refresh.checkpoint(lease, int(clock()), final=final)
+        return not lost
+
+    try:
+        if checkpoint():
+            accepted = ledger.complete_fixture(lease, archive, scanner,
+                                               checkpoint=checkpoint, clock=clock)
+        return accepted
+    except ValueError:
+        if not lost:
+            raise
+        return False
+    finally:
+        if not accepted:
+            ledger.abandon_fixture(lease, int(clock()))
 
 
 def poll_once(ledger, settings, now, fetcher=get_bytes):
