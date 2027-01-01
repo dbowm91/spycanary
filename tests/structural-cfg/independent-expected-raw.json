@@ -1,0 +1,13 @@
+{
+  "schema": 1,
+  "expectations": {
+    "a_base.c": "Possible reachable console (puts, putchar), no reachable file class; linked inventory includes file open/read/close and console.",
+    "a_candidate.c": "Possible reachable console plus file open/read/close via argc>1 arm, same linked inventory as a_base; new file capability but not an executed-path or data transfer claim.",
+    "b_base.c": "Possible reachable console only.",
+    "b_candidate.c": "Possible reachable console only; changed names and number of calls but no reachable class delta versus b_base.",
+    "c_unreachable.c": "Reachable console only; linked open call in map is unreachable due unconditional forward jump; do not infer file capability from it.",
+    "d_indirect.c": "Unsupported indirect call; no complete coverage.",
+    "e_crossjump.c": "Unsupported branch target outside hop function, even though within annotated section; no complete coverage.",
+    "f_midjump.c": "Unsupported malformed branch target in middle of mov instruction; no complete coverage."
+  }
+}
