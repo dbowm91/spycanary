@@ -1,0 +1,68 @@
+{
+  "subjects": {
+    "a_base": [
+      "a_base.c"
+    ],
+    "a_candidate": [
+      "a_candidate.c"
+    ],
+    "b_base": [
+      "b_base.c"
+    ],
+    "b_candidate": [
+      "b_candidate.c"
+    ],
+    "c_unreachable": [
+      "c_unreachable.c"
+    ],
+    "d_indirect": [
+      "d_indirect.c"
+    ],
+    "e_crossjump": [
+      "e_crossjump.c"
+    ],
+    "f_midjump": [
+      "f_midjump.c"
+    ],
+    "f2_midjump": [
+      "f2_midjump.c"
+    ]
+  },
+  "cases": [
+    {
+      "id": "a",
+      "baseline": "a_base",
+      "candidate": "a_candidate"
+    },
+    {
+      "id": "b",
+      "baseline": "b_base",
+      "candidate": "b_candidate"
+    },
+    {
+      "id": "c",
+      "baseline": "b_base",
+      "candidate": "c_unreachable"
+    },
+    {
+      "id": "d",
+      "baseline": "b_base",
+      "candidate": "d_indirect"
+    },
+    {
+      "id": "e",
+      "baseline": "b_base",
+      "candidate": "e_crossjump"
+    },
+    {
+      "id": "f",
+      "baseline": "b_base",
+      "candidate": "f_midjump"
+    },
+    {
+      "id": "f2",
+      "baseline": "b_base",
+      "candidate": "f2_midjump"
+    }
+  ]
+}

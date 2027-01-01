@@ -1,0 +1,88 @@
+{
+  "schema": 1,
+  "cases": {
+    "a": {
+      "status": "complete",
+      "baseline": {
+        "linked_classes": [
+          "console_output",
+          "file_close",
+          "file_open",
+          "file_read"
+        ],
+        "possible_classes": [
+          "console_output"
+        ]
+      },
+      "candidate": {
+        "linked_classes": [
+          "console_output",
+          "file_close",
+          "file_open",
+          "file_read"
+        ],
+        "possible_classes": [
+          "console_output",
+          "file_close",
+          "file_open",
+          "file_read"
+        ]
+      },
+      "possible_delta": {
+        "added": [
+          "file_close",
+          "file_open",
+          "file_read"
+        ],
+        "removed": []
+      }
+    },
+    "b": {
+      "status": "complete",
+      "baseline": {
+        "linked_classes": [
+          "console_output"
+        ],
+        "possible_classes": [
+          "console_output"
+        ]
+      },
+      "candidate": {
+        "linked_classes": [
+          "console_output"
+        ],
+        "possible_classes": [
+          "console_output"
+        ]
+      },
+      "possible_delta": {
+        "added": [],
+        "removed": []
+      }
+    },
+    "c": {
+      "status": "complete",
+      "candidate": {
+        "linked_classes": [
+          "console_output",
+          "file_open"
+        ],
+        "possible_classes": [
+          "console_output"
+        ]
+      }
+    },
+    "d": {
+      "status": "incomplete_or_refused",
+      "possible_delta": null
+    },
+    "e": {
+      "status": "incomplete_or_refused",
+      "possible_delta": null
+    },
+    "f": {
+      "status": "incomplete_or_refused",
+      "possible_delta": null
+    }
+  }
+}

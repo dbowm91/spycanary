@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "analyzer_sha256": "5fa87f171648c1d1c862b4a5469123ed11c247aa16fd351d100abb1d6d019238",
+  "compiler_args": [
+    "-O0",
+    "-fcf-protection=none",
+    "-fno-builtin",
+    "-fno-pie",
+    "-no-pie",
+    "-fno-stack-protector"
+  ],
+  "subjects": {
+    "a_base.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nstatic F int orchard(void) { int fd=open(\"/dev/null\",O_RDONLY); char b=0; read(fd,&b,1); return close(fd); }\nstatic F void marker(int v) { if(v>1) puts(\"day\"); else putchar('n'); }\nF int main(int argc,char **argv) { (void)argv; marker(argc); return 0; }\n",
+    "a_candidate.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nstatic F int station(void) { int fd=open(\"/dev/null\",O_RDONLY); char b=0; read(fd,&b,1); return close(fd); }\nstatic F void horizon(int v) { if(v>1) { puts(\"day\"); station(); } else putchar('n'); }\nF int main(int argc,char **argv) { (void)argv; horizon(argc); return 0; }\n",
+    "b_base.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nstatic F void morning(int v) { if(v>3) puts(\"wide\"); else putchar('k'); }\nF int main(int argc,char **argv) { (void)argv; morning(argc); return 0; }\n",
+    "b_candidate.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nstatic F void print_large(void) { puts(\"large\"); puts(\"again\"); }\nstatic F void print_small(void) { putchar('s'); }\nstatic F void range(int v) { if(v<=3) print_small(); else print_large(); }\nF int main(int argc,char **argv) { (void)argv; range(argc); return 0; }\n",
+    "c_unreachable.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nextern int map(void);\n__asm__(\".pushsection spycanary_text,\\\"ax\\\",@progbits\\n\"\n\".type map,@function\\n\"\n\"map:\\n\"\n\"  jmp 2f\\n\"\n\"  sub $8,%rsp\\n\"\n\"  lea .Ldev(%rip),%rdi\\n\"\n\"  xor %esi,%esi\\n\"\n\"  xor %eax,%eax\\n\"\n\"  call open@PLT\\n\"\n\"  add $8,%rsp\\n\"\n\"2: xor %eax,%eax\\n\"\n\"  ret\\n\"\n\".size map,.-map\\n\"\n\".popsection\\n\"\n\".pushsection .rodata\\n\"\n\".Ldev: .asciz \\\"/dev/null\\\"\\n\"\n\".popsection\\n\");\nF int main(void) { puts(\"map\"); return map(); }\n",
+    "d_indirect.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nstatic F int present(const char *s) { return puts(s); }\nF int main(void) { int (*volatile chosen)(const char*)=present; return chosen(\"sample\"); }\n",
+    "e_crossjump.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nextern int hop(void);\nF int adjacent(void) { return putchar('a'); }\n__asm__(\".pushsection spycanary_text,\\\"ax\\\",@progbits\\n\"\n\".type hop,@function\\n\"\n\"hop:\\n\"\n\"  jmp adjacent\\n\"\n\".size hop,.-hop\\n\"\n\".popsection\\n\");\nF int main(void) { return hop(); }\n",
+    "f_midjump.c": "#include <fcntl.h>\n#include <unistd.h>\n#include <stdio.h>\n#include <sys/socket.h>\n#define F __attribute__((section(\"spycanary_text\"),noinline,used,aligned(1)))\nextern int fractured(int);\n__asm__(\".pushsection spycanary_text,\\\"ax\\\",@progbits\\n\"\n\".type fractured,@function\\n\"\n\"fractured:\\n\"\n\"  test %edi,%edi\\n\"\n\"  jne 1f+1\\n\"\n\"1: mov $17,%eax\\n\"\n\"  ret\\n\"\n\".size fractured,.-fractured\\n\"\n\".popsection\\n\");\nF int main(int argc,char **argv) { (void)argv; return fractured(argc); }\n"
+  }
+}

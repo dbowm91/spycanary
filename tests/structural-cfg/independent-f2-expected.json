@@ -1,0 +1,9 @@
+{
+  "schema": 1,
+  "case": "f2",
+  "expected": {
+    "status": "incomplete_or_refused",
+    "possible_delta": null
+  },
+  "required_witness": "A valid conventional PLT and all annotated application functions; branch jne target is in the interior of the following mov immediate instruction. Analyzer should refuse/incomplete specifically at instruction-boundary validation, not absent section. No delta, no execution."
+}
