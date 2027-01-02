@@ -309,15 +309,17 @@ def audit(existing, output, allowlist, scanner):
     print(canonical({"schema_version":1,"results":log}).decode(),end="")
 
 
-def render_public(data, output):
+def render_public(data, output, review_sidecar=None, synthetic=False):
     records,statuses=load_data(data)
+    from reviews import read_reviews
+    reviews=read_reviews(review_sidecar,records,synthetic)
     entries=[]
-    for row,_ in records.values():
+    for row,raw in records.values():
         cov=row["coverage"]
-        entries.append({"artifact":row["artifact_id"],"version":row["version"],"date":row["scanned_at"],"release":row["released_at"],"release_source":row["release_source_url"],"source":row["source_url"],"archive":row["archive_sha256"],"digest":row["report_sha256"],"scanner":row["scanner_version"],"ruleset":row["ruleset_version"],"scope":row["scope"],"limit_profile":row["limits_sha256"],"complete":cov["complete"],"scanned_files":cov["scanned_files"],"scanned_bytes":cov["scanned_bytes"],"skipped":cov["skipped_count"],"findings":{(f["rule_id"],f["kind"]):f["files_with_rule"] for f in row["observations"]}})
+        entries.append({"artifact":row["artifact_id"],"version":row["version"],"date":row["scanned_at"],"release":row["released_at"],"release_source":row["release_source_url"],"source":row["source_url"],"archive":row["archive_sha256"],"digest":row["report_sha256"],"scanner":row["scanner_version"],"ruleset":row["ruleset_version"],"scope":row["scope"],"limit_profile":row["limits_sha256"],"complete":cov["complete"],"scanned_files":cov["scanned_files"],"scanned_bytes":cov["scanned_bytes"],"skipped":cov["skipped_count"],"findings":{(f["rule_id"],f["kind"]):f["files_with_rule"] for f in row["observations"]},"review":reviews.get(hashlib.sha256(raw).hexdigest())})
     from html import escape
-    h=render(entries,SEVERITIES,False)
-    status_html="<section><h2>Release monitoring</h2><p>Check dates are UTC, updated at most once per day when unchanged; last successful check may be metadata-only. Healthy means monitoring is current, not a vendor safety verdict. Failure preserves the last good public record. Unlisted variants are historical observations.</p><ul>"
+    h=render(entries,SEVERITIES,synthetic)
+    status_html="<section><h2>Release monitoring</h2><p>UTC check dates; healthy means monitoring is current. Errors retain the last good record.</p><ul>"
     for status,_ in sorted(statuses.values(),key=lambda x:x[0]["artifact_id"]):
         status_html+="<li>"+escape(status["artifact_id"])+" — "+escape(status["state"])+" · checked "+escape(status["last_checked_on"])+" · last successful "+escape(status["last_successful_check_on"] or "none")+" · state since "+escape(status["changed_at"])+" · last good "+escape(status["last_good_version"] or "none")+"</li>"
     h=h.replace("<main>","<main>"+status_html+"</ul></section>",1)
@@ -325,7 +327,7 @@ def render_public(data, output):
     output.mkdir(parents=True,exist_ok=True)
     (output/"index.html").write_text(h,encoding="utf-8")
     assets=Path(__file__).resolve().parents[1]/"dashboard/assets"
-    for name in ("style.css","filter.js"):
+    for name in ("style.css","filter.js","methodology.html"):
         shutil.copyfile(assets/name,output/name)
 
 
@@ -351,9 +353,9 @@ if __name__=="__main__":
     p=argparse.ArgumentParser()
     sub=p.add_subparsers(dest="command",required=True)
     a=sub.add_parser("audit");a.add_argument("existing",type=Path);a.add_argument("output",type=Path);a.add_argument("allowlist",type=Path);a.add_argument("scanner",type=Path)
-    r=sub.add_parser("render");r.add_argument("data",type=Path);r.add_argument("output",type=Path)
+    r=sub.add_parser("render");r.add_argument("data",type=Path);r.add_argument("output",type=Path);r.add_argument("--reviews",type=Path);r.add_argument("--synthetic-preview",action="store_true")
     v=sub.add_parser("verify-extension");v.add_argument("old",type=Path);v.add_argument("new",type=Path);v.add_argument("allowlist",type=Path)
     args=p.parse_args()
     if args.command=="audit":audit(args.existing,args.output,args.allowlist,args.scanner)
-    elif args.command=="render":render_public(args.data,args.output)
+    elif args.command=="render":render_public(args.data,args.output,args.reviews,args.synthetic_preview)
     else:verify_extension(args.old,args.new,args.allowlist)

@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'; connect-src 'none'"><title>SpyCanary | Methodology &amp; terms</title><link rel="stylesheet" href="style.css"></head>
+<body><header class="masthead"><div class="brand"><span class="brand-mark" aria-hidden="true">SC</span><strong>SpyCanary</strong></div><nav><a href="index.html">Release watch</a></nav></header>
+<main class="terms"><h1>Methodology &amp; terms</h1>
+<section><h2>How assessments work</h2><p>SpyCanary tracks specific released artifacts and compares their evidence over time. Static indicators and decompilation identify capabilities; controlled syscall and packet observations can provide additional evidence. Reports name their scope, artifact and evidence receipts. Model reasoning is presented after human review.</p><p>Disclosed, proportionate telemetry within the application's stated purpose differs from undisclosed or excessive access, collection or transmission that appears to breach user trust. An assessment considers purpose, data sensitivity, observed behavior, disclosed controls and corroborating evidence.</p>
+<h2>Assessed likelihood of spyware-like behavior</h2><dl>
+<dt>Not assessed</dt><dd>No reviewed likelihood is available.</dd>
+<dt>Low</dt><dd>Evidence is consistent with ordinary functionality or disclosed telemetry.</dd>
+<dt>Moderate</dt><dd>Concerning signals merit further investigation; important uncertainty remains.</dd>
+<dt>High</dt><dd>Multiple distinct signals, including observed behavior, support an apparent trust-boundary breach.</dd>
+<dt>Very high</dt><dd>Stronger corroboration across at least three distinct signal classes supports an apparent trust-boundary breach.</dd>
+</dl><p>These are qualitative assessments, not numerical probabilities. Static rule priority is separate from likelihood.</p></section>
+<section id="corrections"><h2>Use and corrections</h2><p>Findings and model reasoning can be mistaken, incomplete or revised. Independently verify evidence before relying on a report; the site is a research resource and does not provide legal advice. For corrections, <a href="https://github.com/dbowm91/spycanary/issues">open an issue</a> with the exact release and relevant evidence. Please omit private data and credentials.</p></section></main>
+<footer><strong>SpyCanary</strong><a href="index.html">Return to release watch</a></footer></body></html>

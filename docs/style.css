@@ -105,3 +105,38 @@ footer {display:flex;justify-content:space-between;gap:1rem;flex-wrap:wrap;borde
 @media(max-width:380px) {.filters {grid-template-columns:1fr}.filters label:first-child {grid-column:auto}.product-head,.timeline {padding:.8rem}.rule-id {font-size:.7rem}td .evidence {font-size:.64rem}}
 
 @media(max-width:900px) {main > section:first-child:not(.records-heading) ul {grid-template-columns:1fr}}
+
+.assessment {display:inline-block;margin:.1rem 0 .6rem;padding:.3rem .6rem;border:1px solid currentColor;border-radius:6px;font-size:.82rem;font-weight:750}
+.assessment.unrated {color:var(--muted);background:var(--soft)}
+.assessment.low {color:var(--static-ink);background:var(--static-bg)}
+.assessment.moderate {color:#71530f;background:#f8e8b9}
+.assessment.high {color:#853e16;background:#fce1cc}
+.assessment.very_high {color:#8d2945;background:#fae1e9}
+.review {margin:.25rem 0 1rem;background:var(--soft);border-left:3px solid var(--accent);padding:.85rem;border-radius:5px}
+.review h5 {font-size:.85rem;margin:.8rem 0 .35rem}
+.review p,.review li {font-size:.84rem;overflow-wrap:anywhere;margin-bottom:.45rem}
+.review p:last-child {margin-bottom:0}
+.review ul {margin:.4rem 0;padding-left:1.15rem}
+.review .receipt {display:block;color:var(--muted);font-size:.7rem;overflow-wrap:anywhere}
+.assessment-statement {font-weight:700}
+.terms {max-width:50rem;margin:auto}
+.terms h1 {font-size:clamp(2rem,5vw,3.6rem)}
+.terms section {padding:1rem 0}
+.terms dt,.terms dd {font-size:1rem}
+@media (prefers-color-scheme: dark) {
+  .assessment.moderate {color:#f9e4a3;background:#493d20}
+  .assessment.high {color:#ffcfad;background:#503320}
+  .assessment.very_high {color:#ffc0d3;background:#542e3d}
+}
+
+/* Keep the monitoring and assessment rows visible above the fold. */
+.hero {padding-top:clamp(1rem,2vw,1.8rem);padding-bottom:1rem;gap:.85rem}
+.hero h1 {font-size:clamp(2.1rem,4vw,3.5rem);letter-spacing:-.045em;margin-bottom:.55rem}
+.hero-copy {font-size:1rem;margin-bottom:.6rem;max-width:62ch}
+.scope-note {padding:1rem}
+.overview {margin-top:0;gap:.55rem}
+.metric {padding:.7rem .9rem}
+main > section:first-child:not(.records-heading) {padding:.9rem 1rem;margin-bottom:1.25rem}
+main > section:first-child:not(.records-heading) h2 {font-size:1.2rem;margin-bottom:.4rem}
+.product-grid > .product:only-child {grid-column:1/-1}
+.product-grid > .product:only-child .timeline {max-width:70rem}

@@ -28,7 +28,7 @@ class Tests(unittest.TestCase):
             self.assertIn('Static coverage incomplete',html)
             self.assertIn('Runtime behavior is untested',html)
             self.assertNotIn('PRIVATE_',html)
-            self.assertEqual(set(p.name for p in a.iterdir()),{'index.html','style.css','filter.js'})
+            self.assertEqual(set(p.name for p in a.iterdir()),{'index.html','style.css','filter.js','methodology.html'})
     def test_retrospective_scan_orders_by_verified_release(self):
         with tempfile.TemporaryDirectory() as tmp:
             base=Path(tmp)
@@ -96,7 +96,7 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             output=Path(tmp)/'site'
             render_public(ROOT/'docs/data',output)
-            for name in ('index.html','style.css','filter.js'):
+            for name in ('index.html','style.css','filter.js','methodology.html'):
                 self.assertEqual((output/name).read_bytes(),(ROOT/'docs'/name).read_bytes())
             page=(output/'index.html').read_text()
             self.assertIn('id="kind"',page)
@@ -107,6 +107,60 @@ class Tests(unittest.TestCase):
             self.assertIn("connect-src 'none'",page)
             self.assertIn('Release monitoring',page)
             self.assertIn('Scopes may overlap',page)
+
+    def test_private_fictional_review_preview_and_binding(self):
+        import base64
+        from public_audit import canonical, render_public, write_data, REGISTRY
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            records={}
+            for version in ("1.0.0","1.1.0"):
+                row={"schema_version":1,"artifact_id":"fictional-demo-harness",
+                     "version":version,"package":"fictional-demo-harness","os":"linux","cpu":"x64",
+                     "source_url":REGISTRY+"fictional-demo-harness/-/fictional-demo-harness-"+version+".tgz",
+                     "archive_sha256":"a"*64,"artifact_sha256":"a"*64,"report_sha256":"b"*64,
+                     "registry_integrity":"sha512-"+base64.b64encode(bytes(64)).decode(),
+                     "scope":"verified-tgz-all-regular-members","scanner_version":"1","ruleset_version":"1",
+                     "limits_sha256":"c"*64,"released_at":None,"release_source_url":None,
+                     "scanned_at":"2026-01-01T00:00:00Z",
+                     "coverage":{"complete":True,"scanned_files":1,"scanned_bytes":12,"skipped_count":0},
+                     "observations":[]}
+                records[row["artifact_id"]+"--"+version+".json"]=(row,canonical(row))
+            data=root/"data"
+            write_data(data,records,{})
+            record=records["fictional-demo-harness--1.1.0.json"][1]
+            review={"record_sha256":hashlib.sha256(record).hexdigest(),"reviewed_at":"2026-01-02T00:00:00Z",
+                    "approved":True,"model":"Fictional reviewer","likelihood":"high",
+                    "trust_boundary":{"status":"appears_exceeded","summary":"Fictional boundary exceeded."},
+                    "rationale":"Fictional reasoning <example>.",
+                    "evidence":[{"kind":"static","receipt_sha256":"d"*64,"summary":"Fictional capability."},
+                                {"kind":"syscall","receipt_sha256":"e"*64,"summary":"Fictional observed event."}]}
+            doc={"schema_version":1,"synthetic":True,"reviews":[review]}
+            path=root/"reviews.json"
+            path.write_text(json.dumps(doc))
+            out=root/"preview"
+            render_public(data,out,path,synthetic=True)
+            html=(out/"index.html").read_text()
+            self.assertIn("SYNTHETIC DEMONSTRATION",html)
+            self.assertIn("High assessed likelihood",html)
+            self.assertIn("Appears to exhibit spyware-like behavior.",html)
+            self.assertIn("Not assessed",html)
+            self.assertIn("Fictional reasoning &lt;example&gt;.",html)
+            self.assertIn("d"*64,html)
+            self.assertNotIn("Fictional reasoning <example>.",html)
+            self.assertIn("model reasoning",html.lower())
+            self.assertTrue((out/"methodology.html").is_file())
+            with self.assertRaises(ValueError):render_public(data,root/"not-public",path)
+            for n, changed in enumerate((
+                {**review,"record_sha256":"f"*64},
+                {**review,"approved":False},
+                {**review,"evidence":review["evidence"][:1]},
+                {**review,"likelihood":"very_high"},
+                {**review,"trust_boundary":{"status":"unclear","summary":"Unclear."}},
+                {**review,"evidence":[review["evidence"][0],{**review["evidence"][1],"receipt_sha256":"d"*64}]}
+            )):
+                path.write_text(json.dumps({**doc,"reviews":[changed]}))
+                with self.assertRaises(ValueError):render_public(data,root/f"refused-{n}",path,synthetic=True)
 
     def test_extract_regular(self):
         with tempfile.TemporaryDirectory() as tmp:

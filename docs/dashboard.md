@@ -67,7 +67,7 @@ history or automatically discover new versions. A separate owner-reviewed histor
 new releases and changed checksum require allowlist review; scans must not
 quietly drift to latest.
 
-The output's three static files can later be hosted by any static web server or
+The static output files can later be hosted by any static web server or
 GitHub Pages following owner approval. Prefer HTTP response security headers
 including Content-Security-Policy (the HTML contains a restrictive CSP meta tag),
 Referrer-Policy: no-referrer, X-Content-Type-Options: nosniff,
@@ -183,3 +183,41 @@ in the README are a separate local workflow. They do not change immutable
 public observations, call a model in CI, or publish a model verdict. Public
 review annotations, if enabled later, require a separate human-reviewed
 projection and must never include private evidence packets or rationales.
+
+## Optional reviewed assessment presentation
+
+The ordinary public static records remain unchanged. The local renderer
+accepts an explicitly selected, operator-reviewed sidecar; without one
+each release displays **Not assessed**. Static rule priority or generic
+model confidence is never converted into likelihood.
+
+```sh
+python3 pipeline/public_audit.py render /path/to/normalized-data /path/to/new-preview \
+  --reviews /path/to/reviewed-sidecar.json
+```
+
+The sidecar is a JSON object with `schema_version: 1`, `synthetic: false`,
+and a bounded `reviews` array. Each entry contains the SHA-256 of the exact
+normalized public record (`record_sha256`), UTC `reviewed_at`, explicit
+`approved: true`, model identifier (`model`), qualitative `likelihood`
+(`low`, `moderate`, `high`, or `very_high`), `trust_boundary` (a
+`status` of `consistent`, `unclear`, or `appears_exceeded` and a
+short `summary`), reviewed `rationale`, and an `evidence` array.
+Each evidence item carries a `kind` (`static`, `decompilation`,
+`syscall`, `packet`, `file_effect`, or `disclosure`), immutable
+`receipt_sha256`, and short reviewed `summary`. High requires two
+distinct signal classes, very high three; both require an observed
+behavior class and apparent trust-boundary breach. Receipt digests must
+be distinct. The operator must independently substantiate referenced
+receipts and review the rationale before selecting the sidecar; the renderer
+validates structure and record binding, not authorization or the truth
+of the assessment. Do not include private paths, payloads, secrets or
+unreviewed model output.
+
+Fictional previews require both `synthetic: true` and `--synthetic-preview`.
+The dashboard visibly labels fictional data. No checked-in model assessment
+or automatic public sidecar source is enabled. The supplied file is not
+copied into the renderer output; only selected, escaped reviewed summaries
+and evidence references appear on the preview. Methodology and terms are
+linked from the dashboard. The generated static methodology page is
+checked in alongside the existing hashed assets.
