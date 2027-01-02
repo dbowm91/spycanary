@@ -74,6 +74,20 @@ class PackageAnalysis(unittest.TestCase):
             self.assertEqual((item["route"], item["status"], item["evidence"]),
                              ("capa", "tool_not_configured", None))
 
+    def test_macho_route_without_tool_is_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before, after = root / "before.deb", root / "after.deb"
+            before.write_bytes(packaged(b"\xcf\xfa\xed\xfeold", b"same", ".macho"))
+            after.write_bytes(packaged(b"\xcf\xfa\xed\xfenew", b"same", ".macho"))
+            result = subprocess.run([sys.executable, "-B", str(CLI), "deb", str(before), str(after)],
+                                    capture_output=True, timeout=10, check=True)
+            report = json.loads(result.stdout)
+            item = report["changed_leaf_analysis"][0]
+            self.assertEqual((item["route"], item["status"], item["evidence"]),
+                             ("macho_import_branches", "tool_not_configured", None))
+            self.assertEqual(report["staged_bytes"], 0)
+
     def test_javascript_route_without_tool_is_visible(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -56,8 +56,8 @@ It does not execute the artifact or change the scheduled public audit.
 
 Use the [local package comparison](docs/package-analysis.md) to route new
 leaf bytes from the existing bounded nested package inventory into the
-Python source analyzer, optional capa adapter, or optional ast-grep
-JavaScript structural analyzer. Physical aliases retain
+Python source analyzer, optional capa adapter, [Mach-O Apple LLVM adapter](docs/macho-calls.md),
+or optional ast-grep JavaScript structural analyzer. Physical aliases retain
 their provenance without repeated analysis. Unrouted and unsupported
 components remain visible as gaps in coverage.
 

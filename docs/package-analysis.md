@@ -27,6 +27,12 @@ python3 pipeline/package_analysis.py deb before.deb after.deb \
   --capa /path/to/verified/capa --capa-sha256 EXPECTED_SHA256 > private-analysis.json
 ```
 
+New thin little-endian 64-bit Mach-O leaves are routed by magic, including
+extensionless aliases, to the optional [Apple LLVM adapter](macho-calls.md).
+Supply `--llvm-objdump` and `--llvm-objdump-sha256`; only thin native ARM64
+executables are qualified. Import and annotated direct branch observations
+are not actual execution or data-flow proof.
+
 A new leaf with a Python-source name is sent to the existing
 [limited source-flow analyzer](source-flow.md). An exact ASAR alias with a
 Python-source name can select the same physical bytes even if the first name
