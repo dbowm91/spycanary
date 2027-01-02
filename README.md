@@ -52,6 +52,15 @@ artifacts, requires a verified standalone capa installation, and explicitly
 distinguishes completed analysis from unsupported or incomplete results.
 It does not execute the artifact or change the scheduled public audit.
 
+## Optional local runtime evidence review
+
+Review [qualified synthetic syscall observations](docs/syscall-evidence.md)
+or summarize an [existing authorized Ethernet PCAP](docs/packet-evidence.md)
+using local strace-log parsers and tcpdump. These commands do not start
+subjects or capture live traffic. Keep each artifact and capture provenance
+separate; a capability match or connection attempt alone is not evidence
+of private data transfer.
+
 ## Static dashboard
 
 Generate a local dashboard from a reviewed manifest using Python 3:
