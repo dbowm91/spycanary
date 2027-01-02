@@ -68,3 +68,30 @@ observations with a null delta and withholds a combined lead. Direct call-site
 joint leads remain narrow; other static profiles are review observations, not
 new behavioral/causal verdicts. No raw paths, rule names, symbols, source text,
 or literals are emitted in compact receipts.
+
+## From retained dynamic summaries
+
+```sh
+python3 pipeline/discovery_compare.py --dynamic-report-sha256 EXPECTED_REPORT_SHA256 \
+  --scenario-sha256 DECLARED_SCENARIO_SHA256 < behavior-comparison.json
+```
+
+Use the byte digest of an already retained normalized summary (maximum 64 KiB).
+The paired `behavior_compare.py` output yields both syscall-channel roles;
+individual `syscall_evidence.py` read-connect summaries require `--role`.
+Outcome-specific connection and read counts and policy deviations stay
+separate. A complete declared behavioral scope permits count deltas; missing,
+lossy, or unverified capture yields observations only. Historical reports
+that retain only a delta rather than per-role counts cannot supply these
+receipts; do not invent the missing counts.
+
+An individual `packet_evidence.py` summary also requires `--role` and
+`--artifact-sha256`. That artifact is a declaration of the comparison role,
+not packet/process attribution. It retains categorical packet counts and IPv4
+TCP flag observations, collector identity, decoder coverage and unknown capture
+loss. Without independent acquisition scope and loss evidence it supplies
+only observations, never a comparative delta or a combined lead. In
+particular a SYN/ACK or traffic on a service port does not establish a
+successful socket connection, DNS resolution or data transfer. Source and
+underlying evidence digests remain declared, not signed attestation. No
+capture, syscall tracing or target execution is invoked by these commands.
