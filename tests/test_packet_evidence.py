@@ -1,4 +1,5 @@
 """One harmless generated PCAP, exercised by the actual offline tcpdump CLI."""
+import importlib.util
 import ipaddress
 import json
 import os
@@ -92,6 +93,46 @@ class PacketEvidence(unittest.TestCase):
             malformed = subprocess.run(args, capture_output=True, timeout=60)
             self.assertNotEqual(malformed.returncode, 0)
             self.assertEqual(malformed.stdout, b"")
+
+    def test_actual_zero_payload_loopback_pair(self):
+        addr = "127.0.0.1"
+        marker = udp(addr, addr, 49153, 24680, b"")
+        syn = tcp(addr, addr, 49152, 24680, 2)
+        rst = tcp(addr, addr, 24680, 49152, 20)
+        with tempfile.TemporaryDirectory() as folder:
+            capture = Path(folder) / "synthetic.pcap"
+            for frames, expected_tcp in (([marker], 0), ([syn, rst, marker], 2)):
+                raw = struct.pack("<IHHIIII", 0xa1b2c3d4, 2, 4, 0, 0, 96, 1) + b"".join(
+                    struct.pack("<IIII", i + 1, 0, len(frame), len(frame)) + frame
+                    for i, frame in enumerate(frames)
+                )
+                capture.write_bytes(raw)
+                run = subprocess.run([sys.executable, str(ROOT / "pipeline/packet_evidence.py"), str(capture)],
+                                     capture_output=True, timeout=60, check=True)
+                doc = json.loads(run.stdout)
+                self.assertEqual(doc["coverage"]["decoder_status"], "all_packet_lines_classified")
+                self.assertEqual(doc["coverage"]["packets"], len(frames))
+                self.assertEqual(doc["ipv4_tcp_flag_packets"],
+                                 {"syn_without_ack": expected_tcp // 2, "syn_with_ack": 0,
+                                  "reset": expected_tcp // 2})
+                self.assertEqual({row["protocol"]: row["packets"] for row in doc["observations"]},
+                                 {"udp": 1, **({"tcp": 2} if expected_tcp else {})})
+                self.assertNotIn(b"127.0.0.1", run.stdout + run.stderr)
+
+    def test_decoder_exit_is_categorical(self):
+        spec = importlib.util.spec_from_file_location("packet_evidence", ROOT / "pipeline/packet_evidence.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        for message, code, category in (
+            (b"Permission denied: /private/marker", 1, "permission_denied"),
+            (b"Couldn't find user 'private-account'", 1, "drop_user_unavailable"),
+            (b"capng_change_id(): return -4", 1, "drop_identity_failed"),
+            (b"private-account", -9, "terminated"),
+            (b"unrecognized private data", 2, "other_exit"),
+        ):
+            error = module.DecoderExit(code, message)
+            self.assertEqual(str(error), f"decoder {category} (exit {code})")
+
 
 
 if __name__ == "__main__":

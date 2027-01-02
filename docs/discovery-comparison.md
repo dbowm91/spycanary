@@ -1,0 +1,70 @@
+# Local discovery comparison
+
+The offline comparison command combines already collected, analyst-owned synthetic evidence. It neither executes an artifact nor opens a capture interface.
+
+```sh
+python3 pipeline/discovery_compare.py --contract comparison-contract.json < evidence-receipts.json
+```
+
+The contract has schema version 1, a source kind of `analyst_declared` or
+`reconstructed_sanitized_metadata`, baseline and candidate artifact SHA-256
+values, a shared scenario SHA-256, and expected canonical JSON receipt digests
+for both roles in each `static`, `syscall`, and `packet` channel. Use null for a
+receipt not yet collected. The contract is an analyst-owned input, not a
+signature or an attestation. Do not generate its pins from untrusted receipts
+and then treat them as independently verified provenance.
+
+The envelope is `{"schema_version":1,"receipts":{...}}`. Each channel maps
+`baseline` and `candidate` to receipts containing the artifact digest, scenario
+digest, and `report`. Canonical hashes use the existing JSON canonicalization
+in `behavior_compare.py`. The static report comprises source digest, collector
+digest (null if not retained), scope `direct_symbolized_calls_in_declared_function`,
+and a direct named-call-site count. The syscall report uses the existing
+`syscall_evidence.py` normalized read-connect output without alteration. The
+packet report wraps the existing `packet_evidence.py` output with the
+collector's captured, received, and dropped counts and a declaration of one
+independent zero-payload UDP control packet per role. This initial scope is
+the closed local synthetic marker/connection comparison, not general packet
+or platform support.
+
+A missing receipt produces an incomplete channel with null delta. Invalid
+or differently pinned input is refused. Matching scoped changes indicate
+an analyst review lead, not malicious intent, demonstrated data flow, complete
+capture, process attribution, or a clean or malicious verdict. Reconstructed
+metadata is labeled as such and must never be represented as independently
+retained original receipts. No raw packet bytes, syscall text, paths, or
+symbols appear in the comparison output.
+
+## From a retained static report
+
+Use the same command in receipt mode to convert existing normalized local reports
+without invoking an analyzer or acquiring/executing anything:
+
+```sh
+python3 pipeline/discovery_compare.py --static-report-sha256 EXPECTED_REPORT_SHA256 \
+  --scenario-sha256 DECLARED_SCENARIO_SHA256 < analyzer-report.json
+```
+
+Input is bounded to 4 MiB and must match the separately recorded byte digest.
+Supported outputs are the paired capa/Vivisect ELF or PE and Apple LLVM Mach-O
+reports, individual JavaScript structural reports (`--role baseline` or
+`--role candidate`), and changed-leaf package reports. The compact result is the
+same `receipts.static` envelope used above, not a trusted contract generator.
+An analyst still owns the artifact/scenario identities and canonical receipt
+pins. The source-report and collector digests and profile travel with each
+receipt; they are declarations, not independent attestation.
+
+Direct same-profile, same-collector reports permit a scoped count delta: summed
+capa rule-match locations (not unique instructions), recognized generic read,
+write and communication namespaces, Mach-O import/annotated branch counts, or
+existing JavaScript syntax-class counts. Historical capa reports lacking native
+format retain observations but cannot establish a format-comparable delta.
+Package reports contribute candidate-only counts for analyzed new component
+digests and their additional references; unsupported/unrouted changed leaves
+are counted as unknown, and analyzers not run contribute no artificial zeros.
+No baseline capability count is inferred from an inventory. Package attribution
+also binds the actual inventory baseline digest. The comparison preserves such
+observations with a null delta and withholds a combined lead. Direct call-site
+joint leads remain narrow; other static profiles are review observations, not
+new behavioral/causal verdicts. No raw paths, rule names, symbols, source text,
+or literals are emitted in compact receipts.

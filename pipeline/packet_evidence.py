@@ -42,6 +42,27 @@ class EvidenceError(ValueError):
     pass
 
 
+class DecoderExit(EvidenceError):
+    def __init__(self, code, stderr):
+        # Classify bounded output; never disclose tool text, paths or packets.
+        error = stderr.lower()
+        if code < 0:
+            category = "terminated"
+        elif b"permission denied" in error or b"operation not permitted" in error:
+            category = "permission_denied"
+        elif b"couldn't find user" in error:
+            category = "drop_user_unavailable"
+        elif b"couldn't change to" in error or b"capng_change_id" in error:
+            category = "drop_identity_failed"
+        elif b"truncated" in error or b"unknown file format" in error:
+            category = "invalid_capture"
+        else:
+            category = "other_exit"
+        self.category = category
+        self.code = code
+        super().__init__(f"decoder {category} (exit {code})")
+
+
 def require(condition, reason):
     if not condition:
         raise EvidenceError(reason)
@@ -119,7 +140,8 @@ def bounded_call(argv, raw=b""):
                                         "decoder output limit")
                                 target.extend(block)
                 code = proc.wait(timeout=max(0, deadline - time.monotonic()))
-                require(code == 0, "decoder failed")
+                if code != 0:
+                    raise DecoderExit(code, bytes(output[proc.stderr]))
                 return bytes(output[proc.stdout]), bytes(output[proc.stderr])
             finally:
                 if proc.poll() is None:
@@ -261,6 +283,9 @@ def main():
         tool = shutil.which("tcpdump")
         require(tool is not None, "tcpdump unavailable")
         result = report(read_capture(args.pcap), os.path.abspath(tool))
+    except DecoderExit as error:
+        print(f"offline packet evidence refused: {error}", file=sys.stderr)
+        return 1
     except (EvidenceError, OSError, subprocess.TimeoutExpired, ValueError):
         print("offline packet evidence refused: invalid input, unsupported decoder, or bounded execution failure",
               file=sys.stderr)
