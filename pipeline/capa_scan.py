@@ -88,13 +88,48 @@ def run_tool(args, directory, timeout):
             raise
 
 
-def normalize(raw, artifact_sha256):
+PROFILES = {"elf": "linux", "pe": "windows"}
+
+
+def native_format(sample):
+    with sample.open("rb") as handle:
+        header = handle.read(64)
+        if len(header) < 64:
+            return None
+        if (header[:6] == b"\x7fELF\x02\x01" and
+            struct.unpack_from("<HH", header, 16)[0] in (2, 3) and
+            struct.unpack_from("<H", header, 18)[0] == 62):
+            return "elf"
+        if header[:2] != b"MZ":
+            return None
+        offset = struct.unpack_from("<I", header, 60)[0]
+        if not 64 <= offset <= sample.stat().st_size - 24:
+            return None
+        handle.seek(offset)
+        coff = handle.read(24)
+        if len(coff) != 24 or coff[:4] != b"PE\0\0":
+            return None
+        machine, sections, _, _, _, optional_size, flags = struct.unpack_from("<HHIIIHH", coff, 4)
+        if machine != 0x8664 or not sections or not flags & 2 or optional_size < 112:
+            return None
+        optional = handle.read(optional_size)
+        if len(optional) != optional_size or struct.unpack_from("<H", optional)[0] != 0x20b:
+            return None
+        directories = struct.unpack_from("<I", optional, 108)[0]
+        if directories > (optional_size - 112) // 8:
+            return None
+        if directories > 14 and any(struct.unpack_from("<II", optional, 112 + 14 * 8)):
+            return None  # Managed .NET needs a separately qualified backend.
+        return "pe"
+
+
+def normalize(raw, artifact_sha256, native="elf"):
     doc = json.loads(raw)
     meta = doc["meta"]
     analysis = meta["analysis"]
     if (meta["version"], meta["flavor"], meta["sample"]["sha256"],
         analysis["format"], analysis["arch"], analysis["os"], analysis["extractor"]) != (
-        VERSION, "static", artifact_sha256, "elf", "amd64", "linux", "VivisectFeatureExtractor"
+        VERSION, "static", artifact_sha256, native, "amd64", PROFILES[native], "VivisectFeatureExtractor"
     ):
         raise Incomplete("report_identity_mismatch")
     rules = doc["rules"]
@@ -119,21 +154,19 @@ def normalize(raw, artifact_sha256):
 
 def scan(path, tool, directory, timeout, tool_sha256):
     result = {"artifact_sha256": None, "tool_sha256": tool_sha256,
-              "coverage": "incomplete", "reason": None, "findings": None,
+              "coverage": "incomplete", "reason": None, "findings": None, "native_format": None,
               "limitations": [], "runtime_behavior": "untested", "data_transfer": "not_established"}
     with tempfile.TemporaryDirectory(dir=directory, prefix="artifact-") as scratch:
         work = Path(scratch)
-        sample = work / "sample.elf"
+        sample = work / "sample"
         try:
             result["artifact_sha256"] = snapshot(path, sample, MAX_ARTIFACT, 0o400)
-            with sample.open("rb") as handle:
-                header = handle.read(64)
-            if (len(header) < 64 or header[:6] != b"\x7fELF\x02\x01" or
-                struct.unpack_from("<HH", header, 16)[0] not in (2, 3) or
-                struct.unpack_from("<H", header, 18)[0] != 62):
+            native = native_format(sample)
+            if native is None:
                 result.update(coverage="unsupported", reason="unsupported_format")
                 return result
-            code, raw, stderr = run_tool([str(tool), "-q", "-j", "-f", "elf", "-b",
+            result["native_format"] = native
+            code, raw, stderr = run_tool([str(tool), "-q", "-j", "-f", native, "-b",
                                       "vivisect", str(sample)], work, timeout)
             if code in (16, 17, 18):
                 result.update(coverage="unsupported", reason="tool_unsupported")
@@ -144,7 +177,7 @@ def scan(path, tool, directory, timeout, tool_sha256):
                 after = handle.read(MAX_ARTIFACT + 1)
             if len(after) > MAX_ARTIFACT or hashlib.sha256(after).hexdigest() != result["artifact_sha256"]:
                 raise Incomplete("sample_changed")
-            findings, limitations = normalize(raw, result["artifact_sha256"])
+            findings, limitations = normalize(raw, result["artifact_sha256"], native)
             result.update(coverage="incomplete" if limitations else "analyzer_completed",
                           reason="tool_limitations" if limitations else None,
                           findings=findings, limitations=limitations)
@@ -158,6 +191,7 @@ def scan(path, tool, directory, timeout, tool_sha256):
 def compare(baseline, candidate):
     if (baseline["coverage"] != "analyzer_completed" or candidate["coverage"] != "analyzer_completed"
         or baseline["tool_sha256"] != candidate["tool_sha256"] or
+        baseline["native_format"] != candidate["native_format"] or
         baseline["artifact_sha256"] == candidate["artifact_sha256"]):
         return None
     def counts(report):

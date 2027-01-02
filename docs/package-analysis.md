@@ -17,9 +17,10 @@ once. A moved or renamed unchanged digest is not a new capability. The
 two inventories retain the root package digests and declared container
 coverage; the report is private because member names may reveal information.
 
-A bounded new leaf beginning with ELF magic is eligible for the existing
+A bounded new leaf beginning with ELF or Windows MZ magic is eligible for the existing
 [capa adapter](capa-static.md). Supply the locally verified standalone
-tool and its expected executable SHA-256:
+tool and its expected executable SHA-256. The adapter checks the native
+header and only analyzes supported x86-64 ELF or PE32+ inputs:
 
 ```sh
 python3 pipeline/package_analysis.py deb before.deb after.deb \

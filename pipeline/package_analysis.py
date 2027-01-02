@@ -42,7 +42,8 @@ class CandidateInventory(StreamInventory):
         digest = row["sha256"]
         if parent is None or digest in self.known or digest in self.routes:
             return identity
-        if span.size >= 4 and span.read(0, 4) == b"\x7fELF":
+        if ((span.size >= 4 and span.read(0, 4) == b"\x7fELF") or
+            (span.size >= 2 and span.read(0, 2) == b"MZ")):
             route, bound = "capa", capa_scan.MAX_ARTIFACT
         elif name.lower().endswith(".py"):
             route, bound = "python_source_flow", source_flow.MAX_BYTES

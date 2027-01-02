@@ -48,7 +48,7 @@ Use `spycanary components FILE` for a separate, offline inventory of structurall
 Use the [capa integration](docs/capa-static.md) to compare code-level
 capability rules using FLARE's maintained analyzer rather than raw byte
 markers. The optional local command accepts bounded x86-64 Linux ELF
-artifacts, requires a verified standalone capa installation, and explicitly
+and native Windows PE32+ artifacts, requires a verified standalone capa installation, and explicitly
 distinguishes completed analysis from unsupported or incomplete results.
 It does not execute the artifact or change the scheduled public audit.
 

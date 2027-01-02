@@ -3,9 +3,10 @@
 SpyCanary can optionally use [FLARE capa](https://github.com/mandiant/capa)
 instead of building its own disassembler and binary capability rule set.
 This local command uses capa's embedded rules and its Vivisect backend.
-It currently accepts little-endian x86-64 Linux ELF executables and shared
-objects only. Other formats, including Mach-O, are unsupported in this
-adapter, even where other capa backends may have relevant support.
+It accepts little-endian x86-64 Linux ELF executables and shared objects,
+and native x86-64 Windows PE32+ executables and DLLs. Managed .NET, other
+architectures and Mach-O are unsupported in this adapter, even where other
+backends may have relevant support.
 
 Install the official [capa v10.0.0 standalone release](https://github.com/mandiant/capa/releases/tag/v10.0.0)
 for your analysis machine. Verify the published archive SHA-256 independently
@@ -42,7 +43,7 @@ and trusted tool installation.
 The normalized output retains exact artifact and analyzer hashes, capa rule
 names, namespaces and matched-location counts, not raw strings, file names,
 paths or rule-match trees. Match counts are not execution counts. Delta
-entries compare the same pinned tool on two distinct artifacts; empty deltas
+entries compare the same pinned tool and native format on two distinct artifacts; empty deltas
 mean no change within this analysis, not that an artifact is clean. Bundled
 libraries, unused code and expected application functionality can all match
 capability rules. A tool limitation may retain partial positive observations

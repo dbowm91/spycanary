@@ -62,6 +62,18 @@ class PackageAnalysis(unittest.TestCase):
             self.assertNotIn("changed_leaf_analysis", json.loads(refused.stdout))
 
 
+    def test_windows_magic_routes_without_changing_tool_policy(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before, after = root / "before.deb", root / "after.deb"
+            before.write_bytes(packaged(b"MZold", b"same", ".exe"))
+            after.write_bytes(packaged(b"MZnew", b"same", ".exe"))
+            result = subprocess.run([sys.executable, "-B", str(CLI), "deb", str(before), str(after)],
+                                    capture_output=True, timeout=10, check=True)
+            item = json.loads(result.stdout)["changed_leaf_analysis"][0]
+            self.assertEqual((item["route"], item["status"], item["evidence"]),
+                             ("capa", "tool_not_configured", None))
+
     def test_javascript_route_without_tool_is_visible(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

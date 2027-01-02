@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 import sys
+import struct
 import tempfile
 import unittest
 
@@ -32,6 +33,27 @@ class CapaScan(unittest.TestCase):
             with self.assertRaisesRegex(c.Incomplete, "output_limit"):
                 c.run_tool(command + ["import sys; sys.stderr.write('x' * 100000)"], root, 2)
 
+    def test_native_header_gate(self):
+        with tempfile.TemporaryDirectory() as directory:
+            sample = Path(directory) / "header"
+            raw = bytearray(64 + 24 + 240)
+            raw[:2] = b"MZ"
+            struct.pack_into("<I", raw, 60, 64)
+            raw[64:68] = b"PE\0\0"
+            struct.pack_into("<HHIIIHH", raw, 68, 0x8664, 1, 0, 0, 0, 240, 2)
+            struct.pack_into("<H", raw, 88, 0x20b)
+            struct.pack_into("<I", raw, 88 + 108, 16)
+            sample.write_bytes(raw)
+            self.assertEqual(c.native_format(sample), "pe")
+            struct.pack_into("<II", raw, 88 + 112 + 8 * 14, 0x1000, 32)
+            sample.write_bytes(raw)
+            self.assertIsNone(c.native_format(sample))
+            sample.write_bytes(raw[:100])
+            self.assertIsNone(c.native_format(sample))
+            struct.pack_into("<I", raw, 60, 0xffffffff)
+            sample.write_bytes(raw)
+            self.assertIsNone(c.native_format(sample))
+
     def test_normalize_and_compare_scope(self):
         digest = "a" * 64
         doc = {
@@ -51,11 +73,16 @@ class CapaScan(unittest.TestCase):
         with self.assertRaises(c.Incomplete):
             c.normalize(json.dumps(doc), "b" * 64)
         before = {"artifact_sha256": digest, "tool_sha256": "c" * 64,
-                  "coverage": "analyzer_completed", "findings": findings}
+                  "coverage": "analyzer_completed", "native_format": "elf", "findings": findings}
         after = {**before, "artifact_sha256": "b" * 64, "findings": []}
         self.assertEqual(c.compare(before, after)[0]["candidate_matches"], 0)
         self.assertIsNone(c.compare(before, {**after, "coverage": "incomplete"}))
         self.assertIsNone(c.compare(before, before))
+        self.assertIsNone(c.compare(before, {**after, "native_format": "pe"}))
+        doc["meta"]["analysis"].update(format="pe", os="windows")
+        self.assertEqual(c.normalize(json.dumps(doc), digest, "pe"), (findings, limitations))
+        with self.assertRaises(c.Incomplete):
+            c.normalize(json.dumps(doc), digest, "elf")
 
 
 if __name__ == "__main__":
