@@ -43,6 +43,15 @@ Licensed under Apache-2.0. See [LICENSE](LICENSE).
 
 Use `spycanary components FILE` for a separate, offline inventory of structurally plausible executable headers and high-entropy windows, including candidates embedded inside a larger file. See [component discovery](docs/components.md) for evidence boundaries, limits and examples. It does not change the public audit or establish a spyware verdict.
 
+## Optional local binary capability analysis
+
+Use the [capa integration](docs/capa-static.md) to compare code-level
+capability rules using FLARE's maintained analyzer rather than raw byte
+markers. The optional local command accepts bounded x86-64 Linux ELF
+artifacts, requires a verified standalone capa installation, and explicitly
+distinguishes completed analysis from unsupported or incomplete results.
+It does not execute the artifact or change the scheduled public audit.
+
 ## Static dashboard
 
 Generate a local dashboard from a reviewed manifest using Python 3:
