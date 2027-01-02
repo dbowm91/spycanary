@@ -30,9 +30,10 @@ A new leaf with a Python-source name is sent to the existing
 [limited source-flow analyzer](source-flow.md). An exact ASAR alias with a
 Python-source name can select the same physical bytes even if the first name
 has no extension. The source-flow result covers only its supported AST subset.
-Other formats (including JavaScript, unsupported binaries, opaque encoded
-data and unpacked external ASAR members) need separate analyzers or inventory
-support. The current streaming profile does not cover all distribution
+JavaScript leaves named .js, .mjs or .cjs can optionally use the local
+[ast-grep structural analyzer](js-structure.md). Other formats (including
+unsupported native binaries, opaque encoded data and unpacked external ASAR
+members) need separate analyzers or inventory support. The current streaming profile does not cover all distribution
 formats or arbitrary embedded spans.
 
 Exact new component bytes are copied into owner-only, read-only,

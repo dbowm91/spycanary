@@ -15,10 +15,10 @@ BEFORE = b'import requests\nvalue = "example"\nrequests.post("http://127.0.0.1:1
 AFTER = b'import os\nimport requests\nvalue = os.getenv("SYNTHETIC_ONLY")\nrequests.post("http://127.0.0.1:1", data=value)\n'
 
 
-def packaged(source, opaque):
+def packaged(source, opaque, extension=".py"):
     note = b"unchanged"
     shared = {"size": len(source), "offset": "0"}
-    inner = asar({"module": shared, "module.py": shared,
+    inner = asar({"module": shared, "module" + extension: shared,
                   "note.txt": {"size": len(note), "offset": str(len(source))},
                   "opaque.bin": {"size": len(opaque), "offset": str(len(source) + len(note))}},
                  source + note + opaque)
@@ -60,6 +60,22 @@ class PackageAnalysis(unittest.TestCase):
             refused = subprocess.run(cli, capture_output=True, timeout=10)
             self.assertEqual(refused.returncode, 1)
             self.assertNotIn("changed_leaf_analysis", json.loads(refused.stdout))
+
+
+    def test_javascript_route_without_tool_is_visible(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            before, after = root / "before.deb", root / "after.deb"
+            before.write_bytes(packaged(b"const x = 1;", b"same", ".js"))
+            after.write_bytes(packaged(b"const x = 2;", b"same", ".js"))
+            result = subprocess.run([sys.executable, "-B", str(CLI), "deb", str(before), str(after)],
+                                    capture_output=True, timeout=10, check=True)
+            report = json.loads(result.stdout)
+            item = report["changed_leaf_analysis"][0]
+            self.assertEqual(item["route"], "javascript_structure")
+            self.assertEqual(item["status"], "tool_not_configured")
+            self.assertIsNone(item["evidence"])
+            self.assertEqual(report["staged_bytes"], 0)
 
 
 if __name__ == "__main__":
