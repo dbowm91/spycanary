@@ -169,6 +169,17 @@ def compare(baseline, candidate):
             if before.get((ns, name), 0) != after.get((ns, name), 0)]
 
 
+def prepare_tool(path, expected_sha256, work, timeout):
+    tool = work / "capa"
+    digest = snapshot(path, tool, MAX_TOOL, 0o500)
+    if digest != expected_sha256:
+        raise Incomplete("tool_digest_mismatch")
+    code, raw, _ = run_tool([str(tool), "--version"], work, timeout)
+    if code or raw.strip() != f"capa {VERSION}".encode():
+        raise Incomplete("tool_version_mismatch")
+    return tool, digest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--capa", required=True, type=Path)
@@ -186,13 +197,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="spycanary-capa-") as directory:
             work = Path(directory).resolve()
-            tool = work / "capa"
-            digest = snapshot(args.capa, tool, MAX_TOOL, 0o500)
-            if digest != args.capa_sha256:
-                raise Incomplete("tool_digest_mismatch")
-            code, raw, _ = run_tool([str(tool), "--version"], work, args.timeout)
-            if code or raw.strip() != f"capa {VERSION}".encode():
-                raise Incomplete("tool_version_mismatch")
+            tool, digest = prepare_tool(args.capa, args.capa_sha256, work, args.timeout)
             report["baseline"] = scan(args.baseline, tool, work, args.timeout, digest)
             if args.candidate:
                 report["candidate"] = scan(args.candidate, tool, work, args.timeout, digest)

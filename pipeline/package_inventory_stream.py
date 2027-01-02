@@ -318,7 +318,7 @@ def fingerprint(info):
             info.st_mtime_ns, info.st_ctime_ns)
 
 
-def inspect_path(path, kind):
+def inspect_path(path, kind, inventory=None):
     before = path.lstat()
     require(stat.S_ISREG(before.st_mode), "input not regular file")
     require(before.st_size <= Limits().input_bytes, "input limit")
@@ -327,7 +327,7 @@ def inspect_path(path, kind):
     with os.fdopen(fd, "rb") as file:
         opened = os.fstat(file.fileno())
         require(fingerprint(opened) == fingerprint(before), "input changed at open")
-        result = StreamInventory().inspect(file, opened.st_size, kind)
+        result = (inventory if inventory is not None else StreamInventory()).inspect(file, opened.st_size, kind)
         require(fingerprint(os.fstat(file.fileno())) == fingerprint(opened) and
                 fingerprint(path.lstat()) == fingerprint(opened), "input changed during inspection")
         return result

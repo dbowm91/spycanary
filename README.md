@@ -52,6 +52,14 @@ artifacts, requires a verified standalone capa installation, and explicitly
 distinguishes completed analysis from unsupported or incomplete results.
 It does not execute the artifact or change the scheduled public audit.
 
+## Optional package-to-analyzer routing
+
+Use the [local package comparison](docs/package-analysis.md) to route new
+leaf bytes from the existing bounded nested package inventory into the
+Python source analyzer or optional capa adapter. Physical aliases retain
+their provenance without repeated analysis. Unrouted and unsupported
+components remain visible as gaps in coverage.
+
 ## Optional local runtime evidence review
 
 Review [qualified synthetic syscall observations](docs/syscall-evidence.md)
