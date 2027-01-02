@@ -175,6 +175,67 @@ class DiscoveryCompare(unittest.TestCase):
         receipts = json.loads(produce(MOD.compare(canonical(doc))).stdout)["receipts"]
         self.assertIsNone(compare(receipts)["channels"]["syscall"]["delta"])
 
+    def test_local_preview_uses_exact_record_and_receipt_pins_without_enabling_queue(self):
+        import base64
+        from test_behavior_compare import fixture, MOD
+        from public_audit import canonical as record_bytes, write_data, REGISTRY
+        from discovery_compare import dynamic_receipts
+        doc = fixture()
+        doc["candidate"]["fixture"]["events"][1]["category"] = "synthetic_private_file"
+        doc["candidate"]["fixture"]["events"][2].update(endpoint="nonlocal_denied", outcome="denied")
+        artifact = {r: doc[r]["artifact_sha256"] for r in ("baseline", "candidate")}
+        scenario = doc["baseline"]["scenario_sha256"]
+        summary = MOD.compare(canonical(doc))
+        raw = canonical(summary)
+        receipts = dynamic_receipts(summary, raw, hashlib.sha256(raw).hexdigest(), scenario, None, None)
+        contract = {"schema_version": 1, "source_kind": "analyst_declared", "artifact_sha256": artifact,
+                    "scenario_sha256": scenario, "receipt_sha256": {channel: {role:
+                        hashlib.sha256(canonical(receipts[channel][role])).hexdigest() if role in receipts.get(channel, {}) else None
+                        for role in artifact} for channel in ("static", "syscall", "packet")}}
+        with tempfile.TemporaryDirectory() as d:
+            root = Path(d)
+            rows, pins = {}, {}
+            for role, version in (("baseline", "1.0.0"), ("candidate", "1.1.0")):
+                row = {"schema_version": 1, "artifact_id": "fictional-discovery-demo", "version": version,
+                       "package": "fictional-discovery-demo", "os": "linux", "cpu": "x64",
+                       "source_url": REGISTRY + "fictional-discovery-demo/-/fictional-discovery-demo-" + version + ".tgz",
+                       "archive_sha256": artifact[role], "artifact_sha256": artifact[role], "report_sha256": "a" * 64,
+                       "registry_integrity": "sha512-" + base64.b64encode(bytes(64)).decode(),
+                       "scope": "verified-tgz-all-regular-members", "scanner_version": "1", "ruleset_version": "1",
+                       "limits_sha256": "e" * 64, "released_at": None, "release_source_url": None,
+                       "scanned_at": "2026-01-01T00:00:00Z", "coverage": {"complete": True, "scanned_files": 1,
+                           "scanned_bytes": 12, "skipped_count": 0}, "observations": []}
+                blob = record_bytes(row)
+                pins[role] = hashlib.sha256(blob).hexdigest()
+                rows[row["artifact_id"] + "--" + version + ".json"] = (row, blob)
+            write_data(root / "data", rows, {})
+            (root / "contract.json").write_bytes(canonical(contract))
+            (root / "receipts.json").write_bytes(canonical({"schema_version": 1, "receipts": receipts}))
+            args = [sys.executable, str(ROOT / "pipeline/discovery_preview.py"), "--synthetic-preview",
+                    "--data", str(root / "data"), "--contract", str(root / "contract.json"),
+                    "--receipts", str(root / "receipts.json"), "--review-profile", "local-fixture",
+                    "--baseline-record-sha256", pins["baseline"], "--candidate-record-sha256"]
+            result = subprocess.run(args + [pins["candidate"], "--output", str(root / "preview")],
+                                    capture_output=True, check=True, timeout=10)
+            queue = json.loads(result.stdout)
+            self.assertFalse(queue["enabled"])
+            self.assertEqual(queue["job_count"], 0)
+            self.assertEqual(queue["proposed_selection"]["record_sha256"], pins["candidate"])
+            self.assertIsNotNone(queue["would_be_job_id"])
+            html = (root / "preview/index.html").read_text()
+            self.assertIn("SYNTHETIC DEMONSTRATION", html)
+            self.assertIn("Review recommended", html)
+            self.assertIn("Likelihood: not assessed", html)
+            self.assertIn("Not comparable", html)
+            for path in (root / "preview/receipts").glob("*.json"):
+                self.assertIn(path.name, html)
+                self.assertEqual(path.stem, hashlib.sha256(path.read_bytes()).hexdigest())
+            self.assertFalse((root / "preview/api").exists())
+            rejected = subprocess.run(args + ["0" * 64, "--output", str(root / "refused")],
+                                      capture_output=True, timeout=10)
+            self.assertEqual(rejected.returncode, 1)
+            self.assertFalse((root / "refused").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

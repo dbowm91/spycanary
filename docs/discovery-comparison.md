@@ -95,3 +95,35 @@ particular a SYN/ACK or traffic on a service port does not establish a
 successful socket connection, DNS resolution or data transfer. Source and
 underlying evidence digests remain declared, not signed attestation. No
 capture, syscall tracing or target execution is invoked by these commands.
+
+## Private dashboard and disabled review-queue preview
+
+For a synthetic or first-party benign local comparison, render the existing
+release dashboard with an investigation card and verify the review selection
+without invoking a worker:
+
+```sh
+python3 pipeline/discovery_preview.py --synthetic-preview \
+  --data /private/fixture-records --contract comparison-contract.json \
+  --receipts evidence-receipts.json --baseline-record-sha256 BASELINE_RECORD_SHA256 \
+  --candidate-record-sha256 CANDIDATE_RECORD_SHA256 --review-profile local-review-v1 \
+  --output /private/new-discovery-preview
+```
+
+The record digests pin the existing canonical immutable release records; their
+artifact digests, artifact scope and identity must match the comparison pair.
+The preview recomputes the comparison from bounded inputs, with the same receipt
+validation and coverage semantics. A matching scoped lead or an increase in
+comparable declared policy deviations is a review recommendation, not a rated
+likelihood or a verdict. Incomplete or noncomparable coverage is visible;
+absence of a recommendation is not evidence of safety. The card links local
+canonical receipts, the contract and comparison by their exact SHA-256.
+
+The existing queue compiler runs with `enabled=false` and returns zero jobs.
+A recommended candidate with complete package coverage can show its exact
+proposed record selection and prospective job identity; an incomplete or
+selected-native-only record cannot become a queue job. No actionable job body
+is emitted. The output must be a new private directory outside the repository;
+there is no publication, record mutation, collection, model call or queue
+activation. The preview deliberately uses the synthetic dashboard banner and
+keeps likelihood unassessed until separately reviewed evidence exists.
