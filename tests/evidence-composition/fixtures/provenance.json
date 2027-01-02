@@ -1,0 +1,53 @@
+{
+  "joint": {
+    "capture_sha256": "27c56dc2d031685e13d69921e9972464c3c3f1160259c0802f311f19e5cd5c37",
+    "head": "c9c489ee4d12d528c4c2a1d0f1b681237733260f",
+    "job": 164772639072,
+    "normalized_sha256": "a82b9d4337dabc926d5a5edae9d2b9ec22a7a27b31b44a806e3972fb38b02c1e",
+    "policy_sha256": "ae33cb282d1694f8e5ff7e6c2502e52a9157469f87a222d15c05c9fe2b09ffc4",
+    "run": 53208814890,
+    "scenario_sha256": "136fcb89d347946a99b808c80fad71116278aeba734f6fe410d3b952c87a3339",
+    "sources": {
+      ".github/workflows/structural-behavior.yml": "67306c09ec8a996256cfb84d3cf19ac84306e0ad299e74ab91564d4d741aac14",
+      "pipeline/behavior_compare.py": "16aab86d70e38493206e34495097108c09f2765136e64acf14af84372b1e5beb",
+      "pipeline/behavior_fixture.py": "2c5a22333cfea10afa0ce69f4dab1ec2d770afc8f5042732371928dc8931c005",
+      "tests/structural-behavior/Dockerfile": "05c74dfbb401939ec0b826e322bd7718913415b89c1fedf032207b91c62947e3",
+      "tests/structural-behavior/build.sh": "2a80282e199f10e9b612844a96575324346bc0f52d47f9e9fb5cc21ef1d04cd8",
+      "tests/structural-behavior/joint_capture.py": "d9e7f40d30cb356cad6b455a9bd0129d92b3f58d4153c4d30f6e073ca6aabc7f",
+      "tests/structural-behavior/joint_compare.py": "b71e50159793b2b0e79c6cd4e7360f4103f0c72a8b6c58b13c4af9740527c42a",
+      "tests/structural-behavior/subject.c": "577833ba07ea8fcb4047dbcb036280f9069978034243fc2c2ecd4eb6f1c0718d",
+      "tests/structural-behavior/trace_fixture.py": "01f847af55295563d0ef2ddbbcf9ffea3df7dad3fb81492e57498265c5e09cdb",
+      "tests/structural-capture/capture.py": "62092f744c7d5314544df21fc4bf59ce5905274ca261752c48fc7d6dc4194a2c",
+      "tests/structural-cfg/analyzer_cfg.py": "5fa87f171648c1d1c862b4a5469123ed11c247aa16fd351d100abb1d6d019238",
+      "tests/structural-generic/analyzer.py": "0154e2067b8e3a24b263b8725684216b389804141130b3ad4b5d86ff5b496445"
+    }
+  },
+  "writes": {
+    "capture_sha256": "7a321006147978b2feb4beec9ac7ac47030bbf86a9b1a62a25be289598a672f0",
+    "head": "f349463dbe6cda818a4d1681302184b083a7a785",
+    "job": 164781504439,
+    "normalized_sha256": "93ba288e53111920b738fa03a9cdcd83f9cfb8f65370b3bcf8b05df926ac202c",
+    "policy_sha256": "0682475ba8b148ac58395e5eaa2a83882c0ebaf69ad30bdfcad7bacb279b0215",
+    "run": 53211608557,
+    "scenario_sha256": "1d1c1277291c458f538e98d5469aaeaf0d6f19fe99f366ebaf68d4df93316485",
+    "sources": {
+      ".github/workflows/file-write-capture.yml": "2bfea7b5e033d832c0f91726d26b99ced3091b60ff73decfd17673f6bf210352",
+      "tests/file-write-capture/Dockerfile": "c9674b1b71db106aa53fd7df961094ee7822cae7320e0a1d375061777add6949",
+      "tests/file-write-capture/build.py": "d1919651e30fc8140452f02e970556896b99e889ba92d44953d5907bb5cdbbba",
+      "tests/file-write-capture/capture.py": "498c43be090d5eaeab965b96cdef20a78f365897e678764bcdb817204d820836",
+      "tests/file-write-capture/corpus.json": "49e962fa9c2604d5161f8ef75e71560e9925c5047620a349554c43d1e3d2eb0c",
+      "tests/file-write-capture/oracle.json": "f9c85227cbaeca801eb76b50d7b3eb4f310720fbfcc256fe9b4c705a573455c5",
+      "tests/file-write-capture/refusal_oracle.json": "ba3249058ffcfa448870b75cbdaa0cf0a7059ca49567cc960b4606ef01e93e5b",
+      "tests/file-write-capture/subjects/common.h": "2f1737909a82e2d011d5dc3839d9ce78374d413ad177ad1e22533e1a72fbeb9b",
+      "tests/file-write-capture/subjects/private_intent.c": "3eb3f93b65b17fb51652d12367281cb86a615d4b6966edf1a628245a796f7080",
+      "tests/file-write-capture/subjects/private_write.c": "7963d06fd3726a13bc882265010330addfe5a4e4acffb9bd88034cadd924c14f",
+      "tests/file-write-capture/subjects/project_baseline.c": "6c12c0af937c49b1c5ccf5e51dd3507f65a9b4e66767ce2f8eca1257c79ead44",
+      "tests/file-write-capture/subjects/project_refactor.c": "dbeee45e8a4a0c33ef130f1d22e16805f1acb96130c9fa59691415198aa3f825",
+      "tests/file-write-capture/subjects/readonly_attempt.c": "d09ea0c18ba9c7c79415aab1cde52a8fac3a7eeb5b02ee4cb19fa007514617a4",
+      "tests/file-write-capture/subjects/unsupported_alias.c": "0f004c1a9de90fad646f99a371ab531a8d60caa17fcfa6a08099eee5074697f1",
+      "tests/file-write-capture/subjects/zero_write.c": "eb1b853364ce6c23c1d1a45a2304ee76bf2db6a696b7c0ccecd81d44235d32e8",
+      "tests/file-write-capture/trace_writes.py": "f0b2bedbb8360276f97cf635aaf1b6b86211f13b20e6e8681696ba8eacf140a8",
+      "tests/file-write-capture/verify.py": "8c78f92dd38e163c19915c90aa15b9a9114a21ced0da79331d83268fda614aee"
+    }
+  }
+}
